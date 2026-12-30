@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0 AND MIT
+# WayPrism is distributed under Apache-2.0. See LICENSE and NOTICE.
 # Modified by WayPrism contributors from Blood Wayland 0.1.8. See NOTICE.
 """Run with python3 -I tests/test_wayprism.py on Linux."""
 import json

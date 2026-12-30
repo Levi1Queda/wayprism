@@ -9,9 +9,7 @@ https://github.com/Levi1Queda/blood-wayland/tree/v0.1.8
   tests/diagnose-client.c and tests/diagnose.sh (regression tests)
   docs/DIAGNOSE.md (documentation)
 
-The original material retains the following notice and license.
-
-MIT License
+The following terms apply to the original Blood Wayland material.
 
 Copyright (c) 2026 blood-wayland contributors
 

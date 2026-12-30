@@ -62,7 +62,7 @@ veio da geometria enviada e do limite de tela cheia no mesmo registro.
 Os três pares de alturas também foram conferidos sem o WayPrism com
 `WAYLAND_DEBUG=client` em sessões privadas. Os programas saíram com 1 na
 menor altura e receberam o callback na maior. As alturas podem mudar
-com tema, fontes e versão. Há [rascunhos para os mantenedores](DRAFTS.md).
+com tema, fontes e versão.
 
 ## Onde aplicar
 

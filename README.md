@@ -61,6 +61,4 @@ Os tamanhos podem variar com versão, tema e fontes.
 
 ## Licença
 
-WayPrism é distribuído sob a [Apache License 2.0](LICENSE). Partes adaptadas
-do [Blood Wayland 0.1.8](https://github.com/Levi1Queda/blood-wayland/tree/v0.1.8)
-preservam os avisos e termos MIT em [NOTICE](NOTICE).
+[Apache License 2.0](LICENSE). Ao redistribuir, inclua os [avisos de atribuição](NOTICE).
