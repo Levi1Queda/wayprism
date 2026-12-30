@@ -1,6 +1,6 @@
 # WayPrism release notes
 
-## 0.1.0-beta.3 · preview
+## 0.1.0-beta.3 · public beta
 
 - Add private Sway to run, Doctor, CI and Report. Select all three
   compositors with `--backend all` in CI and live Report.
