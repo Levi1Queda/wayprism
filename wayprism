@@ -1,0 +1,577 @@
+#!/usr/bin/env -S python3 -I
+"""WayPrism checks a Wayland session or the first XDG/SHM window of a disposable client."""
+# Derived from blood-wayland 0.1.8 tools/diagnose.py.
+# MIT License
+#
+# Copyright (c) 2026 blood-wayland contributors
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def word(data, index=0):
+    return struct.unpack_from("=I", data, 4 * index)[0]
+
+
+class FirstWindow:
+    """Follow the first toplevel's wl_surface, including pre-buffer role changes."""
+
+    def __init__(self):
+        self.objects = {1: "wl_display"}
+        self.roles = {}
+        self.buffers = {}
+        self.surface = self.role = self.top = None
+        self.serials = {}
+        self.configured = self.geometry = None
+        self.ack = None
+        self.pending = None
+        self.frames = set()
+        self.committed = False
+        self.closed = False
+        self.done = False
+        self.trace = []
+        self.result = {"trace": self.trace}
+
+    def record(self, stage, **fields):
+        if len(self.trace) >= 256:
+            raise ValueError("trace limit exceeded")
+        self.trace.append({"stage": stage, **fields})
+
+    def request(self, obj, op, data):
+        # Stable opcodes from wayland.xml and stable/xdg-shell/xdg-shell.xml.
+        kind = self.objects.get(obj)
+        if kind == "wl_display" and op == 1:  # get_registry
+            self.objects[word(data)] = "wl_registry"
+        elif kind == "wl_registry" and op == 0:  # bind(name, interface, version, id)
+            size = word(data, 1)
+            name = data[8:8+size-1]
+            if name in (b"wl_compositor", b"wl_shm", b"xdg_wm_base"):
+                self.objects[word(data, -1)] = name.decode("ascii")
+        elif kind == "wl_compositor" and op == 0:
+            self.objects[word(data)] = "wl_surface"
+        elif kind == "wl_shm" and op == 0:
+            self.objects[word(data)] = "wl_shm_pool"
+        elif kind == "wl_shm_pool" and op == 0:  # create_buffer
+            self.buffers[word(data)] = (word(data, 2), word(data, 3))
+        elif kind == "xdg_wm_base" and op == 2:
+            self.objects[word(data)] = "xdg_surface"
+            self.roles[word(data)] = word(data, 1)
+        elif (kind == "xdg_surface" and op == 1 and self.role is None
+              and self.surface in (None, self.roles[obj])):
+            self.role, self.surface = obj, self.roles[obj]
+            self.top = word(data)
+            self.objects[self.top] = "xdg_toplevel"
+            self.record("toplevel", xdg_surface=obj, surface=self.surface)
+        elif obj == self.top and op == 0 and not self.committed:
+            # FFplay can replace the role before mapping. Keep the surface ID
+            # but never apply the old configure or ACK to the new toplevel.
+            self.record("toplevel.destroy", xdg_surface=self.role)
+            self.top = self.role = self.configured = self.geometry = self.ack = None
+            self.serials.clear()
+            self.frames.clear()
+        elif not self.committed and obj == self.top and op == 8:
+            self.record("set_min_size", width=word(data), height=word(data, 1))
+        elif not self.committed and obj == self.role and op == 3:
+            self.geometry = (word(data, 2), word(data, 3))
+            self.record("set_window_geometry", width=self.geometry[0], height=self.geometry[1])
+        elif not self.committed and obj == self.role and op == 4:
+            self.ack = word(data)
+            self.record("ack_configure", serial=self.ack)
+            if self.ack not in self.serials:
+                self.result["finding"] = "unknown_configure_serial"
+        elif not self.committed and obj == self.surface and kind == "wl_surface":
+            if op == 1:  # attach can replace a pending buffer or detach it
+                buf = word(data)
+                self.pending = (buf, self.buffers.get(buf)) if buf else None
+                self.record("attach", buffer=buf)
+            elif op == 3:
+                self.frames.add(word(data))
+                self.record("frame.request", callback=word(data))
+            elif op == 6:
+                self.commit()
+
+    def commit(self):
+        if self.pending is None:
+            self.record("commit.empty")
+            self.frames.clear()
+            return
+        self.committed = True
+        buf, size = self.pending
+        self.record("commit.buffer", buffer=buf)
+        if size:
+            self.result["shm"] = {"width": size[0], "height": size[1]}
+        if not self.serials:
+            self.result["finding"] = "commit_before_configure"
+        elif self.ack is None:
+            self.result["finding"] = "missing_ack_configure"
+        elif self.exceeds_fullscreen():
+            self.result["finding"] = "geometry_exceeds_fullscreen"
+            limit = self.serials[self.ack]
+            self.result["hint"] = (f"Window geometry {self.geometry[0]}x{self.geometry[1]} exceeds the "
+                                   f"fullscreen limit {limit['width']}x{limit['height']}. Check minimum size.")
+        elif not size:
+            self.result["finding"] = "unsupported_buffer"
+        elif not self.frames:
+            self.result["finding"] = "no_frame_request"
+
+    def exceeds_fullscreen(self):
+        # Compare logical geometry to the acknowledged configure. SHM dimensions
+        # are in buffer pixels and can differ due to scaling and decorations.
+        config = self.serials.get(self.ack)
+        if not config or not config["fullscreen"] or not self.geometry:
+            return False
+        return any(0 < config[axis] < value for axis, value in zip(("width", "height"), self.geometry))
+
+    def event(self, obj, op, data):
+        if obj == 1 and op == 0:  # wl_display.error, omit the server's free-form text
+            target, code = word(data), word(data, 1)
+            kind = self.objects.get(target)
+            error = {"interface": kind, "id": target, "code": code}
+            if kind == "xdg_surface" and code == 3:
+                error["name"] = "unconfigured_buffer"
+            elif kind == "xdg_wm_base" and code == 4:
+                error["name"] = "invalid_surface_state"
+            self.result["protocol_error"] = error
+        elif obj == 1 and op == 1:  # delete_id permits reuse
+            old = word(data)
+            if old in (self.surface, self.role, self.top):
+                self.closed = True
+            self.objects.pop(old, None)
+            self.buffers.pop(old, None)
+            self.roles.pop(old, None)
+            self.frames.discard(old)
+        elif self.objects.get(obj) == "wl_registry" and op == 0:
+            name = data[8:8+word(data, 1)-1]
+            if "globals" not in self.result:
+                self.result["globals"] = {}
+                self.record("registry")
+            if name in (b"wl_compositor", b"wl_shm", b"xdg_wm_base", b"wl_seat"):
+                self.result["globals"][name.decode("ascii")] = word(data, -1)
+        elif obj == self.top and op == 0 and not self.committed:
+            states = struct.iter_unpack("=I", data[12:12+word(data, 2)])
+            self.configured = dict(width=word(data), height=word(data, 1), fullscreen=(2,) in states)
+        elif obj == self.role and op == 0 and not self.committed:
+            self.serials[word(data)] = self.configured
+            self.record("configure", serial=word(data), **(self.configured or {}))
+        elif self.committed and obj in self.frames and op == 0:
+            self.done = True
+            self.record("frame.done", callback=obj)
+
+
+class Stream:
+    """Wayland messages can straddle recvmsg calls, independently in each direction."""
+
+    def __init__(self, observe):
+        self.observe = observe
+        self.pending = bytearray()
+
+    def feed(self, chunk):
+        self.pending.extend(chunk)
+        offset = 0
+        while len(self.pending) - offset >= 8:
+            obj, header = struct.unpack_from("=II", self.pending, offset)
+            size = header >> 16
+            if not obj or size < 8 or size % 4:
+                raise ValueError("invalid Wayland header")
+            if offset + size > len(self.pending):
+                break
+            self.observe(obj, header & 65535, self.pending[offset+8:offset+size])
+            offset += size
+        del self.pending[:offset]
+
+
+def forward(src, dest, stream, deadline):
+    # SCM_RIGHTS descriptors have their own ordering. Pass them exactly once,
+    # even on a short write. Never map a client's SHM or read a keymap.
+    chunk, fds, flags, _ = socket.recv_fds(src, 65536, 253)
+    try:
+        if flags & socket.MSG_CTRUNC:
+            raise ValueError("truncated descriptor list")
+        if not chunk:
+            return False
+        stream.feed(chunk)
+        dest.settimeout(max(0.001, deadline - time.monotonic()))
+        sent = socket.send_fds(dest, [chunk], fds) if fds else 0
+        if fds and not sent:
+            raise ConnectionResetError
+        if sent < len(chunk):
+            dest.settimeout(max(0.001, deadline - time.monotonic()))
+            dest.sendall(chunk[sent:])
+        return True
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def relay(client, server, window, deadline):
+    streams = {client: (server, Stream(window.request)), server: (client, Stream(window.event))}
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([server, client], [], [], max(0, deadline-time.monotonic()))
+        for src in ready:
+            dest, stream = streams[src]
+            if not forward(src, dest, stream, deadline):
+                return "disconnect" if src == server else "client_closed"
+            if "protocol_error" in window.result:
+                return "protocol_error"
+            if window.done:
+                return "complete" if "finding" not in window.result else "invalid_sequence"
+            if window.closed:
+                return "window_closed"
+    return "timeout"
+
+
+REQUIRED = {"wl_compositor": 1, "wl_shm": 1, "xdg_wm_base": 1}
+IMPACT = {
+    "wl_compositor": "Clients cannot create a Wayland surface.",
+    "wl_shm": "Shared-memory buffers are unavailable.",
+    "xdg_wm_base": "Clients cannot create a stable XDG toplevel.",
+    "wl_seat": "Clients requiring an input seat may exit before creating a window.",
+    "wl_data_device_manager": "Core Wayland clipboard and drag-and-drop are unavailable.",
+    "wp_viewporter": "Clients cannot use viewport cropping or scaling.",
+    "wp_fractional_scale_manager_v1": "Clients cannot query a preferred fractional scale.",
+}
+
+
+def read_registry(server, timeout):
+    """Read globals through a sync barrier without binding any input device."""
+    # wl_display.get_registry(new id 2), wl_display.sync(new id 3)
+    deadline = time.monotonic() + timeout
+    server.settimeout(timeout)
+    server.sendall(struct.pack("=6I", 1, (12 << 16) | 1, 2, 1, 12 << 16, 3))
+    globals_by_id = {}
+    done = False
+
+    def collect(obj, op, data):
+        nonlocal done
+        if done:
+            return
+        if obj == 3 and op == 0:
+            done = True
+        elif obj == 1 and op == 0:
+            raise ValueError("Server rejected registry discovery")
+        elif obj == 2 and op == 1:
+            globals_by_id.pop(word(data), None)
+        elif obj == 2 and op == 0:
+            size = word(data, 1)
+            if size < 2 or 12 + ((size + 3) & ~3) != len(data) or data[7+size] != 0:
+                raise ValueError("Invalid registry event")
+            globals_by_id[word(data)] = (data[8:7+size].decode("ascii"), word(data, -1))
+
+    stream = Stream(collect)
+    while not done:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        server.settimeout(remaining)
+        chunk = server.recv(65536)
+        if not chunk:
+            raise ConnectionError("Display disconnected before registry sync")
+        stream.feed(chunk)
+    versions = {}
+    for name, version in globals_by_id.values():
+        versions[name] = max(version, versions.get(name, 0))
+    return versions
+
+
+def doctor(versions, requirements):
+    required = REQUIRED.copy()
+    for name, version in requirements:
+        required[name] = max(required.get(name, 0), version)
+    checks = []
+    for name in dict.fromkeys([*required, *IMPACT]):
+        minimum = required.get(name, 1)
+        actual = versions.get(name)
+        check = dict(interface=name, required=name in required, minimum=minimum, advertised=actual)
+        if actual is None:
+            check.update(status="missing", impact=IMPACT.get(name, "Requested interface unavailable."))
+        elif actual < minimum:
+            check.update(status="too_old", impact=f"Client requires {name} v{minimum} or newer.")
+        else:
+            check.update(status="ok")
+        checks.append(check)
+    ok = all(c["status"] == "ok" or not c["required"] for c in checks)
+    return dict(ok=ok, status="ready" if ok else "requirements_failed", checks=checks)
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@contextmanager
+def display(backend, size):
+    env = os.environ.copy()
+    env.pop("WAYLAND_DEBUG", None)
+    env.pop("WAYLAND_SOCKET", None)
+    if backend == "session":
+        yield env
+        return
+
+    with tempfile.TemporaryDirectory(prefix="wayprism-") as runtime:
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(key, None)
+        env["XDG_RUNTIME_DIR"] = runtime
+        compositor_env = env.copy()
+        if backend == "cage":
+            compositor_env.update(WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1",
+                                  WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1")
+            # Cage starts its own child. Keep it alive until our pipe closes.
+            helper = 'import os, sys\nprint(os.environ["WAYLAND_DISPLAY"], flush=True)\nsys.stdin.read()'
+            cmd = ["cage", "--", sys.executable, "-I", "-c", helper]
+        else:
+            width, height = size
+            cmd = ["weston", "--no-config", "--backend=headless", "--renderer=pixman",
+                   "--shell=kiosk-shell.so", f"--width={width}", f"--height={height}",
+                   "--idle-time=0", "--socket=wayland-test"]
+
+        with subprocess.Popen(cmd, env=compositor_env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE if backend == "cage" else subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) as host:
+            try:
+                if backend == "cage":
+                    if not select.select([host.stdout], [], [], 5)[0]:
+                        raise ValueError("Cage did not announce a display within 5 seconds")
+                    name = os.read(host.stdout.fileno(), 128).decode("ascii").strip()
+                    if not re.fullmatch("wayland-[0-9]+", name):
+                        raise ValueError("Cage failed to create a headless display")
+                else:
+                    name = "wayland-test"
+                    deadline = time.monotonic() + 5
+                    while not (Path(runtime) / name).is_socket():
+                        if host.poll() is not None or time.monotonic() >= deadline:
+                            raise ValueError("Weston failed to start. Check the headless backend, Pixman and kiosk shell.")
+                        time.sleep(0.02)
+                env["WAYLAND_DISPLAY"] = name
+                yield env
+                if host.poll() is not None:
+                    raise ValueError(f"{backend} exited during the test")
+            finally:
+                host.stdin.close()
+                if backend == "cage":
+                    try:
+                        host.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                stop(host)
+
+
+def connect(server, env, timeout):
+    path = env.get("WAYLAND_DISPLAY") or "wayland-0"
+    if not os.path.isabs(path):
+        if not env.get("XDG_RUNTIME_DIR"):
+            raise ValueError("No XDG_RUNTIME_DIR. Select a display or use --headless.")
+        path = os.path.join(env["XDG_RUNTIME_DIR"], path)
+    server.settimeout(timeout)
+    try:
+        server.connect(path)
+    except OSError as error:
+        raise ValueError(f"Cannot connect to Wayland ({error.strerror}). Check WAYLAND_DISPLAY and XDG_RUNTIME_DIR.") from error
+
+
+def observe(server, env, command, timeout):
+    window = FirstWindow()
+    result = window.result
+    client, child = socket.socketpair()
+    with client, child:
+        env = dict(env, WAYLAND_SOCKET=str(child.fileno()))
+        with subprocess.Popen(command, env=env, pass_fds=(child.fileno(),),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) as process:
+            child.close()
+            try:
+                try:
+                    status = relay(client, server, window, time.monotonic()+timeout)
+                except socket.timeout:
+                    status = "timeout"
+                except (ConnectionResetError, BrokenPipeError):
+                    status = "disconnect"
+                if "protocol_error" in result:
+                    status = "protocol_error"
+                # Give the app a chance to handle a terminal protocol event.
+                try:
+                    code = process.wait(timeout=0.1)
+                    result["app_exit"] = code
+                    if status not in ("protocol_error", "timeout"):
+                        if code < 0:
+                            status = "crash"
+                        elif code and status != "disconnect":
+                            status = "client_error"
+                except subprocess.TimeoutExpired:
+                    pass
+            finally:
+                stop(process)
+    result.update(status=status, ok=status == "complete",
+                  last_stage=window.trace[-1]["stage"] if window.trace else None)
+    if status == "client_error" and result["last_stage"] == "registry" and "wl_seat" not in result["globals"]:
+        result["hint"] = IMPACT["wl_seat"]
+    return result
+
+
+def check(args, backend):
+    row = {"format": 1, "backend": backend}
+    if backend == "weston":
+        row["output"] = "%dx%d" % args.weston_size
+    try:
+        with display(backend, args.weston_size) as env, socket.socket(socket.AF_UNIX) as server:
+            connect(server, env, args.timeout)
+            if args.mode == "doctor":
+                row.update(doctor(read_registry(server, args.timeout), args.require))
+            else:
+                row.update(observe(server, env, args.client, args.timeout))
+    except (TimeoutError, socket.timeout):
+        row.update(ok=False, status="timeout", message="Wayland connection deadline exceeded")
+    except OSError as error:
+        message = error.strerror or "Display disconnected"
+        if error.filename == backend:
+            message = f"Cannot start {backend} ({message}). Check PATH."
+        elif error.filename:
+            message = f"Cannot start client ({message}). Check the executable."
+        row.update(ok=False, status="runner_error", message=message)
+    except (ValueError, struct.error) as error:
+        row.update(ok=False, status="runner_error", message=str(error))
+    if row.get("finding") in HINTS:
+        row["hint"] = HINTS[row["finding"]]
+    return row
+
+
+HINTS = {
+    "missing_ack_configure": "Acknowledge the configure serial before committing the first buffer.",
+    "unknown_configure_serial": "Check which configure serial the client acknowledged.",
+    "commit_before_configure": "Wait for xdg_surface.configure before attaching a buffer.",
+    "unsupported_buffer": "The first buffer could not be traced to an SHM pool.",
+    "no_frame_request": "This commit has no frame callback to verify. A callback is optional.",
+}
+
+
+def show(row, compact):
+    label = row["backend"]
+    if "output" in row:
+        label += " " + row["output"]
+    verdict = "PASS" if row["ok"] else "FAIL"
+    stage = f"  {row['last_stage']}" if row.get("last_stage") else ""
+    print(f"{verdict}  {label}  {row['status']}{stage}")
+    for check in row.get("checks", []):
+        version = check["advertised"]
+        tag = "OK" if check["status"] == "ok" else "FAIL" if check["required"] else "INFO"
+        detail = f"v{version}" if version else "missing"
+        print(f"  {tag:4}  {check['interface']} {detail}" + (" — " + check["impact"] if "impact" in check else ""))
+    if not compact:
+        for event in row.get("trace", []):
+            print(" ", event["stage"], *(f"{k}={v}" for k, v in event.items() if k != "stage"))
+    if "protocol_error" in row:
+        error = row["protocol_error"]
+        print("  {interface}#{id} code={code}".format(**error), error.get("name", ""))
+    if "finding" in row:
+        print(" ", row["finding"])
+    for field in ("hint", "message"):
+        if field in row:
+            print(" ", row[field])
+
+
+def requirement(value):
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*(?::[1-9][0-9]{0,8})?", value):
+        raise argparse.ArgumentTypeError("expected INTERFACE or INTERFACE:MIN_VERSION")
+    name, _, version = value.partition(":")
+    return name, int(version or 1)
+
+
+def resolution(value):
+    if not re.fullmatch("[1-9][0-9]{0,3}x[1-9][0-9]{0,3}", value):
+        raise argparse.ArgumentTypeError("expected WIDTHxHEIGHT")
+    width, height = map(int, value.split("x"))
+    if width > 4096 or height > 4096:
+        raise argparse.ArgumentTypeError("maximum output size is 4096x4096")
+    return width, height
+
+
+def main(argv):
+    mode = argv.pop(0) if argv and argv[0] in ("doctor", "ci", "run") else "run"
+    parser = argparse.ArgumentParser(
+        prog="wayprism" if mode == "run" else f"wayprism {mode}",
+        description={"run": __doc__, "doctor": "Check advertised interfaces without opening a window.",
+                     "ci": "Run the same disposable client on private Cage and Weston displays."}[mode],
+        epilog="See also 'wayprism doctor --help' and 'wayprism ci --help'." if mode == "run" else None)
+    parser.add_argument("--json", action="store_true", help="emit a single JSON document")
+    parser.add_argument("--timeout", type=float, default=5, help="deadline per probe in seconds (default 5)")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--backend", choices=("cage", "weston"),
+                        help="select one private compositor (default both)" if mode == "ci"
+                        else "start a private compositor (default selected session)")
+    if mode != "ci":
+        choice.add_argument("--headless", action="store_const", dest="backend", const="cage",
+                            help="shorthand for --backend cage")
+    parser.add_argument("--weston-size", type=resolution, metavar="WIDTHxHEIGHT", help="Weston output (default 1280x720)")
+    if mode == "doctor":
+        parser.add_argument("--require", action="append", type=requirement, default=[],
+                            metavar="INTERFACE[:VERSION]", help="require a global and minimum version (repeatable)")
+    else:
+        parser.add_argument("client", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...] (stopped after the probe)")
+    args = parser.parse_args(argv)
+    args.mode = mode
+    if not 0 < args.timeout <= 60:
+        parser.error("timeout must be greater than 0 and at most 60 seconds")
+    if mode != "doctor":
+        if args.client[:1] == ["--"]:
+            args.client.pop(0)
+        if not args.client:
+            parser.error("expected -- COMMAND [ARGS...]")
+    backends = ["cage", "weston"] if mode == "ci" else ["session"]
+    if args.backend:
+        backends = [args.backend]
+    if args.weston_size and "weston" not in backends:
+        parser.error("--weston-size requires the Weston backend")
+    args.weston_size = args.weston_size or (1280, 720)
+    rows = [check(args, backend) for backend in backends]
+    ok = all(row["ok"] for row in rows)
+    if args.json:
+        print(json.dumps(dict(format=1, ok=ok, runs=rows) if mode == "ci" else rows[0]))
+    else:
+        for row in rows:
+            show(row, compact=mode == "ci")
+    if any(row["status"] == "runner_error" for row in rows):
+        return 2
+    return int(not ok)
+
+
+if __name__ == "__main__":
+    # Let the process and private display cleanup blocks run on CI cancellation.
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

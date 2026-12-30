@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "backend": "weston",
+  "output": "1280x720",
+  "ok": false,
+  "status": "requirements_failed",
+  "checks": [
+    {
+      "interface": "wl_compositor",
+      "required": true,
+      "minimum": 1,
+      "advertised": 5,
+      "status": "ok"
+    },
+    {
+      "interface": "wl_shm",
+      "required": true,
+      "minimum": 1,
+      "advertised": 2,
+      "status": "ok"
+    },
+    {
+      "interface": "xdg_wm_base",
+      "required": true,
+      "minimum": 1,
+      "advertised": 5,
+      "status": "ok"
+    },
+    {
+      "interface": "wl_seat",
+      "required": true,
+      "minimum": 1,
+      "advertised": null,
+      "status": "missing",
+      "impact": "Clients requiring an input seat may exit before creating a window."
+    },
+    {
+      "interface": "wl_data_device_manager",
+      "required": false,
+      "minimum": 1,
+      "advertised": 3,
+      "status": "ok"
+    },
+    {
+      "interface": "wp_viewporter",
+      "required": false,
+      "minimum": 1,
+      "advertised": 1,
+      "status": "ok"
+    },
+    {
+      "interface": "wp_fractional_scale_manager_v1",
+      "required": false,
+      "minimum": 1,
+      "advertised": null,
+      "status": "missing",
+      "impact": "Clients cannot query a preferred fractional scale."
+    }
+  ]
+}
