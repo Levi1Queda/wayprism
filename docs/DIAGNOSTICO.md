@@ -1,6 +1,6 @@
 # Minha janela não apareceu. Onde começo?
 
-[Início](../README.md) · [Comandos](CLI.md) · [JSON](CI.md)
+[Início](../README.pt-BR.md) · [Comandos](CLI.md) · [JSON](CI.md)
 
 Comece pelo `status`. Em seguida, procure `last_stage` e leia os eventos
 anteriores em `trace`. A última etapa indica até onde o teste enxergou.

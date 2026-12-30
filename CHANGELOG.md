@@ -1,0 +1,15 @@
+# WayPrism release notes
+
+## 0.1.0-beta.1 · preview
+
+- Trace the first XDG/SHM window of an existing application, including
+  configure, ACK, buffer commit and matching frame callback.
+- Inspect advertised interface versions with Doctor. Compare Cage and
+  Weston in CI with one JSON report and an aggregate exit status.
+- Recognize pre-buffer role replacement on the same surface, observed
+  with FFplay. Compare fullscreen limits with the final logical geometry.
+- Install locally without root. English and Portuguese documentation
+  include [nine real applications](docs/en/CASES.md).
+
+This preview stops the client it starts. It does not certify GPU buffers,
+pixel contents, physical presentation or complete application behavior.

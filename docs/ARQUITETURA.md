@@ -1,6 +1,6 @@
 # Como o WayPrism observa a primeira janela
 
-[Início](../README.md) · [Comandos](CLI.md) · [Código](../wayprism)
+[Início](../README.pt-BR.md) · [Comandos](CLI.md) · [Código](../wayprism)
 
 ## Caminho das mensagens
 

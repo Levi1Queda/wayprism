@@ -1,6 +1,6 @@
 # WayPrism e Doctor
 
-[Início](../README.md) · [CI](CI.md) · [Diagnóstico](DIAGNOSTICO.md)
+[Início](../README.pt-BR.md) · [CI](CI.md) · [Diagnóstico](DIAGNOSTICO.md)
 
 ## Ambiente
 

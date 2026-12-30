@@ -1,0 +1,80 @@
+![WayPrism](assets/wayprism.png)
+
+[English](README.md) · **Português** · 0.1.0-beta.1
+
+Descubra onde um aplicativo Wayland parou de abrir a primeira janela.
+O WayPrism acompanha as mensagens entre um processo novo e o compositor.
+Funciona com executáveis já compilados, sem instalar Blood ou modificar o app.
+
+**Piloto para Linux · XDG e memória compartilhada (SHM) · Python 3.9+**
+
+## Primeiro teste
+
+Com Cage e foot disponíveis, rode na raiz do projeto.
+
+```sh
+./wayprism doctor --headless --require wl_seat
+./wayprism --headless -- foot -c /dev/null -S -H /usr/bin/true
+```
+
+Procure `PASS  cage  ready` no primeiro comando e `frame.done` no segundo.
+O primeiro confere interfaces. O segundo confirma que o compositor enviou
+o callback solicitado para o primeiro commit com buffer. A tela é virtual.
+O teste não lê os pixels nem comprova apresentação em um monitor.
+
+**Use uma instância descartável de um app de confiança.** O WayPrism encerra
+o processo iniciado após o teste. O display privado não isola arquivos,
+rede ou configurações do usuário.
+
+Para usar em outro projeto, copie [wayprism](wayprism). Se o arquivo perdeu
+a permissão de execução, use `python3 -I wayprism` no lugar de `./wayprism`.
+O script usa só a biblioteca padrão. Ao redistribuir, inclua também
+[LICENSE](LICENSE) e [NOTICE](NOTICE).
+
+## Instalação opcional
+
+Rode `./install.sh` na raiz. Por padrão, o programa vai para
+`~/.local/bin/wayprism` e os avisos para `~/.local/share/doc/wayprism/`.
+Não precisa de sudo. Para usar outro destino, passe um caminho absoluto
+em `PREFIX`. O instalador recusa sobrescrever arquivos existentes.
+Confira a versão com `~/.local/bin/wayprism --version`.
+
+## Escolha a verificação
+
+- [WayPrism e Doctor](docs/CLI.md) — testar um aplicativo ou conferir as
+  interfaces do ambiente, inclusive sem abrir janela.
+- [WayPrism CI](docs/CI.md) — comparar Cage e Weston, preservar o JSON e
+  devolver o código de saída correto ao pipeline.
+- [Interpretar o diagnóstico](docs/DIAGNOSTICO.md) — identificar a última
+  etapa, distinguir um erro do servidor de uma hipótese e escolher o próximo teste.
+- [Como funciona](docs/ARQUITETURA.md) — conexão, privacidade, limitações e regressões.
+- [Nove aplicativos reais](docs/APPS.md) — 123 execuções locais, incluindo
+  Writer, FFplay, Thunar e as diferenças entre qt5ct e qt6ct.
+
+## Por que a Calculadora do GNOME não abriu?
+
+No Fedora 45, a Calculadora 51.1 com GTK 4.24.2 precisava de 616 unidades
+de altura. O Weston em modo quiosque ofereceu 360. A aplicação confirmou
+a configuração e enviou uma geometria maior que o limite de tela cheia.
+
+```text
+PASS  cage  complete  frame.done
+FAIL  weston 640x360  protocol_error  commit.buffer
+  xdg_wm_base#12 code=4 invalid_surface_state
+  geometry_exceeds_fullscreen
+  Window geometry 640x616 exceeds the fullscreen limit 640x360. Check minimum size.
+```
+
+Ao mudar só a altura do Weston para 720, o mesmo binário recebeu o callback
+nos dois ambientes. [Reproduza a comparação](docs/DIAGNOSTICO.md#geometria-em-tela-cheia).
+Os tamanhos podem variar com versão, tema e fontes.
+
+## Um pixel de diferença
+
+![Demo do qt5ct com o Weston a 800 × 625 e 800 × 626](assets/first-window.gif)
+
+[Como contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md) · [Notas da beta](CHANGELOG.md)
+
+## Licença
+
+[Apache License 2.0](LICENSE). Ao redistribuir, inclua os [avisos de atribuição](NOTICE).

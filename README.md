@@ -1,64 +1,71 @@
-# WayPrism
+![WayPrism — Find out why a Wayland window failed to open](assets/wayprism.png)
 
-Descubra onde um aplicativo Wayland parou de abrir a primeira janela.
-O WayPrism acompanha as mensagens entre um processo novo e o compositor.
-Funciona com executáveis já compilados, sem instalar Blood ou modificar o app.
+**0.1.0-beta.1** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
 
-**Piloto para Linux · XDG e memória compartilhada (SHM) · Python 3.9+**
+WayPrism follows an app's first Wayland window from configuration to the
+first frame callback. Run an existing executable, compare it on Cage and
+Weston, and get a trace you can read in a terminal or save as JSON.
+No app changes, Blood compiler or Python packages required.
 
-## Primeiro teste
+## A window that missed by one pixel
 
-Com Cage e foot disponíveis, rode na raiz do projeto.
+On Fedora 45, qt5ct asked for a window 626 pixels tall. Weston offered
+625 in fullscreen mode and rejected the commit. With one more pixel of
+height, the same binary received its frame callback.
+
+![Animated terminal summary of real qt5ct runs. Cage passed both. Weston rejected 800×625 and passed 800×626.](assets/first-window.gif)
+
+[Reproduce the test](docs/en/CASES.md) · [Inspect 123 recorded runs](docs/evidence/apps.jsonl)
+
+## Try it locally
+
+**Use a disposable instance of a trusted app.** WayPrism stops the process
+it starts. A private display still allows the app to access files and the network.
+
+From an unpacked checkout, with Cage and the foot terminal on your PATH, run
 
 ```sh
 ./wayprism doctor --headless --require wl_seat
 ./wayprism --headless -- foot -c /dev/null -S -H /usr/bin/true
 ```
 
-Procure `PASS  cage  ready` no primeiro comando e `frame.done` no segundo.
-O primeiro confere interfaces. O segundo confirma que o compositor enviou
-o callback solicitado para o primeiro commit com buffer. A tela é virtual.
-O teste não lê os pixels nem comprova apresentação em um monitor.
+Look for `ready` and then `frame.done`. The first checks advertised interfaces.
+The second confirms the compositor sent the matching callback. Pixel contents
+and physical presentation are outside this check.
 
-**Use uma instância descartável de um app de confiança.** O WayPrism encerra
-o processo iniciado após o teste. O display privado não isola arquivos,
-rede ou configurações do usuário.
+## Install for your user
 
-Para usar em outro projeto, copie [wayprism](wayprism). Se o arquivo perdeu
-a permissão de execução, use `python3 -I wayprism` no lugar de `./wayprism`.
-O script usa só a biblioteca padrão. Ao redistribuir, inclua também
-[LICENSE](LICENSE) e [NOTICE](NOTICE).
-
-## Escolha a verificação
-
-- [WayPrism e Doctor](docs/CLI.md) — testar um aplicativo ou conferir as
-  interfaces do ambiente, inclusive sem abrir janela.
-- [WayPrism CI](docs/CI.md) — comparar Cage e Weston, preservar o JSON e
-  devolver o código de saída correto ao pipeline.
-- [Interpretar o diagnóstico](docs/DIAGNOSTICO.md) — identificar a última
-  etapa, distinguir um erro do servidor de uma hipótese e escolher o próximo teste.
-- [Como funciona](docs/ARQUITETURA.md) — conexão, privacidade, limitações e regressões.
-- [Nove aplicativos reais](docs/APPS.md) — 123 execuções locais, incluindo
-  Writer, FFplay, Thunar e as diferenças entre qt5ct e qt6ct.
-
-## Por que a Calculadora do GNOME não abriu?
-
-No Fedora 45, a Calculadora 51.1 com GTK 4.24.2 precisava de 616 unidades
-de altura. O Weston em modo quiosque ofereceu 360. A aplicação confirmou
-a configuração e enviou uma geometria maior que o limite de tela cheia.
-
-```text
-PASS  cage  complete  frame.done
-FAIL  weston 640x360  protocol_error  commit.buffer
-  xdg_wm_base#12 code=4 invalid_surface_state
-  geometry_exceeds_fullscreen
-  Window geometry 640x616 exceeds the fullscreen limit 640x360. Check minimum size.
+```sh
+./install.sh
+"$HOME/.local/bin/wayprism" --version
 ```
 
-Ao mudar só a altura do Weston para 720, o mesmo binário recebeu o callback
-nos dois ambientes. [Reproduza a comparação](docs/DIAGNOSTICO.md#geometria-em-tela-cheia).
-Os tamanhos podem variar com versão, tema e fontes.
+Installation is optional. The script refuses to overwrite existing files.
+See [setup and removal](docs/en/CLI.md) for custom locations and upgrades.
 
-## Licença
+## Check your own app
 
-[Apache License 2.0](LICENSE). Ao redistribuir, inclua os [avisos de atribuição](NOTICE).
+```sh
+wayprism doctor
+wayprism -- ./my-app
+wayprism ci --json -- ./my-app > first-window.json
+```
+
+The first two commands use the selected display. CI starts two private
+compositors and runs the app once on each. Use `--backend cage` or
+`--backend weston` to run just one. For CI you need the selected compositors
+with their headless backends, Pixman and, for Weston, kiosk shell.
+
+**Scope** — one connection, the first XDG toplevel, a shared-memory buffer
+and a client that honors `WAYLAND_SOCKET`. GPU buffers, existing instances
+and applications that delegate startup may give inconclusive results.
+
+## Guides
+
+- [Run a client and check requirements](docs/en/CLI.md)
+- [Automate a comparison and parse JSON](docs/en/CI.md)
+- [Diagnose a failure](docs/en/DIAGNOSIS.md)
+- [Read the nine-app study](docs/en/CASES.md)
+- [Understand the proxy](docs/en/DESIGN.md)
+
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release notes](CHANGELOG.md) · [Apache 2.0](LICENSE) · [Attribution](NOTICE)

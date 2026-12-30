@@ -1,6 +1,6 @@
 # WayPrism CI
 
-[Início](../README.md) · [Ambiente](CLI.md) · [Diagnóstico](DIAGNOSTICO.md)
+[Início](../README.pt-BR.md) · [Ambiente](CLI.md) · [Diagnóstico](DIAGNOSTICO.md)
 
 ## Integrar depois do build
 
