@@ -20,6 +20,11 @@
 5. The runner briefly waits for a natural exit, stops the direct child
    and cleans up its private compositor and runtime directory.
 
+When `--sandbox` is selected, Bubblewrap starts a supervisor in the
+client namespaces. Its separate pipe distinguishes startup errors from
+the client's own exit status. Only the private Wayland connection is
+passed through to the client. See the [isolation policy](../../SECURITY.md).
+
 ## Interpretation limits
 
 The compositor sees the proxy's credentials. Timing may change. A trace

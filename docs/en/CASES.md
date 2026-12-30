@@ -66,3 +66,20 @@ window is tested. Use the deterministic suite for a release gate.
 The recorded runs used Fedora 45 x86-64, Cage 0.3.1, Weston 15.0.2,
 libwayland 1.26.0, GTK 3.24.52 and 4.24.2, Qt 5.15.18 and 6.12.1,
 sdl2-compat 2.32.76 and SDL 3.4.22.
+
+## Beta 3 · Sway and isolated clients
+
+The [separate sandbox survey](../evidence/sandbox-apps.jsonl) ran eight
+applications once each on Cage 0.3.1, Weston 15.0.2 and Sway 1.12 under
+Fedora 45 with Bubblewrap 0.13.1. Cage and Sway both use wlroots 0.20.2.
+Run `python3 -I tests/apps.py --backend all --sandbox` to repeat it.
+
+All 24 launches reported active isolation. Eight clients reached their
+callback on Cage, eight on Sway and seven on Weston. The foot terminal
+exited 230 on seatless Weston, so the survey exited 1. The pavucontrol case
+checks only the window without host audio. The isolated survey excludes
+Writer because its test requires external profile preparation.
+
+A [separate qt5ct comparison](../evidence/qt5ct-sandbox.md) reproduced
+the height issue only on Weston at 800 × 625. At 800 × 626 all three passed.
+Cage and Sway kept their original output sizes.

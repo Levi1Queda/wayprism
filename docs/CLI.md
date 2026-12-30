@@ -14,6 +14,10 @@ Nenhum pacote pip é necessário.
   janela no seu desktop.
 - **Cage privado** — use `--headless` ou `--backend cage`. Requer Cage com
   wlroots headless e Pixman. O teste local usou Cage 0.3.1.
+- **Sway privado** — use `--backend sway`. Requer Sway com wlroots e
+  Pixman. O WayPrism solicita 1280 × 720 com Xwayland desativado.
+  O Sway usa uma configuração temporária sem os atalhos e comandos
+  de inicialização do usuário.
 - **Weston privado** — use `--backend weston`. Requer Weston com backend
   headless, Pixman e `kiosk-shell.so`. O teste local usou Weston 15.0.2.
   O modo quiosque solicita tela cheia.

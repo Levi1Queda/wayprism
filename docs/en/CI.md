@@ -1,4 +1,4 @@
-# Compare two compositors in CI
+# Compare Wayland compositors in CI
 
 [Overview](../../README.md) · [Setup](CLI.md) · [Diagnostics](DIAGNOSIS.md)
 
@@ -31,18 +31,37 @@ For a single run use `./wayprism ci --backend cage -- ./my-app`.
 For a resolution comparison, select Weston twice with different
 `--weston-size` values.
 
+Use `--backend sway` for Sway alone or `--backend all` for Cage, Weston
+and Sway. The default remains Cage and Weston. Each selected backend must
+be available. Missing backends return a runner error alongside the other results.
+
 ## Profiles and display isolation
 
 CI and live Report use a different temporary HOME, XDG runtime, config,
 data, cache, state and temp directories for each compositor. These are
 removed at the end. Use `--inherit-profile` to keep the caller's profile
-while still using private displays. Regular run always keeps the profile.
+while still using private displays. Regular run keeps the profile unless sandboxed.
 
-This prevents preference leaks between cooperative clients. The current
+This prevents preference leaks between cooperative clients. Without `--sandbox` the current
 working directory, other environment variables, OS permissions and network
 remain shared. Explicit profile paths can also share state. Use a disposable
 runner without secrets for untrusted builds. The GitHub workflow runs each
 distribution in a container. The CLI itself does not start a container.
+
+## Optional client sandbox
+
+```sh
+wayprism ci --backend all --sandbox -- ./my-app
+wayprism report --backend all --sandbox --app qt5ct --weston-size 800x625 -- qt5ct
+```
+
+Use a private backend with run, CI or live Report. Doctor starts no
+test client. Combining `--sandbox` with `--inherit-profile` is invalid.
+The JSON field `sandbox` is absent unless requested. Its value is `active`
+after the supervisor confirms launch or `not_started` if setup failed.
+An unavailable sandbox returns exit 2 without retrying outside isolation.
+Review [requirements and limits](../../SECURITY.md) and the
+[three-backend example](../evidence/qt5ct-sandbox.md).
 
 ## WayPrism Report
 
@@ -80,7 +99,7 @@ Read `format` and `ok` at the root. CI returns a `runs` array even for a
 single backend. Run and Doctor return the individual report directly.
 Treat unknown fields as extensions. IDs and serials vary across runs.
 
-- `backend` is `session`, `cage` or `weston`. Weston adds `output`.
+- `backend` is `session`, `cage`, `sway` or `weston`. Weston adds `output`.
   `status` describes the outcome. See the [diagnostic guide](DIAGNOSIS.md).
 - **Doctor** returns `ready` or `requirements_failed`. Each entry in
   `checks` includes `interface`, `required`, `minimum`, `advertised`

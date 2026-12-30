@@ -17,6 +17,11 @@ python3 -I tests/test_install.py
 python3 -I tests/test_wayprism.py
 ```
 
+For full coverage include Sway, Bubblewrap and a Linux runner allowing
+unprivileged user namespaces. Use `WAYPRISM_TEST_SANDBOX=1 python3 -I tests/test_wayprism.py`
+to require sandbox execution locally. The default suite skips namespace
+checks when the runner blocks them. Sway tests require Sway on PATH.
+
 The installer test uses a temporary prefix. The integration suite compiles
 [an independent C client](tests/client.c) and runs private compositors.
 No live session or GPU is required. The [optional survey](docs/en/CASES.md)

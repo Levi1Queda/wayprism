@@ -29,6 +29,8 @@ Include [LICENSE](../../LICENSE) and [NOTICE](../../NOTICE) when redistributing.
   may open a window on your desktop.
 - `--headless` and `--backend cage` use private Cage with wlroots headless
   and Pixman. Check availability with `command -v cage`.
+- `--backend sway` starts Sway with wlroots headless, Pixman and a private
+  config requesting 1280 × 720. User startup commands and Xwayland are disabled.
 - `--backend weston` requires Weston with headless, Pixman and kiosk shell.
   It requests fullscreen windows. Use `weston --version` to check the binary.
   Output defaults to 1280x720. `--weston-size WIDTHxHEIGHT` accepts dimensions

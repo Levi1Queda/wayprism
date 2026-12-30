@@ -12,7 +12,9 @@ privados separados. Ele tenta os dois mesmo quando o primeiro falha.
 ./wayprism ci -- ./meu-app
 ```
 
-Para testar um só compositor, use `--backend cage` ou `--backend weston`.
+Para testar apenas um, use `--backend cage`, `--backend weston` ou
+`--backend sway`. Use `--backend all` para os três. Um compositor
+indisponível gera erro de execução e os outros continuam.
 O CI sempre cria displays privados. A opção `--headless` é de `run` e `doctor`.
 Escolha o tamanho do Weston com `--weston-size 800x480`. O Cage mantém sua
 própria resolução. Para isolar o efeito do tamanho, compare duas execuções
@@ -25,15 +27,43 @@ recebe seu próprio display, `XDG_RUNTIME_DIR`, `HOME`, diretórios XDG de
 configuração, dados, estado e cache e pastas temporárias (`TMPDIR`, `TMP`,
 `TEMP`). Esses diretórios são removidos ao final. Para reaproveitar
 configurações, passe `--inherit-profile`. O display continua privado.
-O comando `run` mantém o perfil habitual, inclusive com `--headless`.
+Sem `--sandbox`, o comando `run` mantém o perfil habitual, inclusive com `--headless`.
 
 Isso evita que um app que respeite essas variáveis carregue preferências
-criadas na execução anterior. O diretório de trabalho, outras variáveis
+criadas na execução anterior. Sem `--sandbox`, o diretório de trabalho, outras variáveis
 de ambiente, arquivos acessíveis e rede continuam disponíveis. Caminhos
 absolutos de perfil passados ao app podem ser reutilizados. Para código
 não confiável use um executor descartável sem credenciais. O comando local
 não inicia uma VM ou contêiner. A suíte do GitHub usa contêineres por
-distribuição, com os dois compositores no mesmo job.
+distribuição, com os três compositores no mesmo job.
+
+## Isolamento opcional com Bubblewrap
+
+```sh
+./wayprism run --backend sway --sandbox -- /usr/bin/foot -c /dev/null -S -H /usr/bin/true
+./wayprism ci --backend all --sandbox -- ./meu-app
+./wayprism report --backend all --sandbox --weston-size 800x625 --app qt5ct -- qt5ct
+```
+
+Requer Linux com namespaces de usuário liberados, Bubblewrap no PATH
+com suporte a `--disable-userns`, Python em `/usr/bin/python3` e os
+compositores selecionados. Não use sudo. O modo exige display privado
+e rejeita `--inherit-profile`. O Doctor consulta o compositor sem abrir
+um cliente de teste, por isso não aceita `--sandbox`.
+
+O cliente recebe rede e processos separados, ambiente mínimo, pasta de
+trabalho vazia e diretórios temporários. O sistema em `/usr` fica acessível
+para leitura, com `/usr/local` oculto. Fora desse caminho, só o executável
+selecionado é montado em `/app/client`. Recursos ao lado do binário, scripts
+passados como argumento, serviços da sessão e áudio real ficam indisponíveis.
+Não passe credenciais em argumentos. O supervisor e o app usam o mesmo kernel
+do host. O proxy e o compositor não são isolados. Para código desconhecido,
+mantenha um executor descartável sem segredos.
+
+Os campos `sandbox=active` e `sandbox=not_started` distinguem o início
+confirmado de uma falha de preparação. Se a opção não foi usada, o campo
+não aparece. O modo nunca tenta novamente fora do isolamento. O Report
+preserva a opção no comando de reprodução. [Ver exemplo](evidence/qt5ct-sandbox.md).
 
 ## WayPrism Report
 
@@ -106,7 +136,7 @@ por compositor, inclusive com `--backend`. Para `run` e `doctor`, leia
 o objeto diretamente na raiz. Os exemplos gravados estão em
 [evidence](evidence/).
 
-- `backend` identifica `session`, `cage` ou `weston`. `output` contém a
+- `backend` identifica `session`, `cage`, `sway` ou `weston`. `output` contém a
   resolução solicitada ao Weston. `status` resume o desfecho.
 - **Doctor.** `checks[]` contém `interface`, `required`, `minimum`,
   `advertised` (nulo quando ausente), `status` (`ok`, `missing` ou `too_old`)

@@ -1,10 +1,10 @@
 ![WayPrism — Find out why a Wayland window failed to open](assets/wayprism.png)
 
-**0.1.0-beta.2** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
+**0.1.0-beta.3** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
 
 WayPrism follows an app's first Wayland window from configuration to the
-first frame callback. Run an existing executable, compare it on Cage and
-Weston, and get a trace you can read in a terminal or save as JSON.
+first frame callback. Run an existing executable, compare it on Cage, Weston
+and Sway, and get a trace you can read in a terminal or save as JSON.
 No app changes, Blood compiler or Python packages required.
 
 ## A window that missed by one pixel
@@ -60,6 +60,21 @@ with their headless backends, Pixman and, for Weston, kiosk shell.
 and a client that honors `WAYLAND_SOCKET`. GPU buffers, existing instances
 and applications that delegate startup may give inconclusive results.
 
+## Three compositors with client isolation
+
+```sh
+wayprism ci --backend all --sandbox -- ./my-app
+```
+
+This adds Sway to the default Cage and Weston pair. Cage and Sway share
+wlroots. Sway runs with a minimal private configuration and Xwayland disabled.
+Use `wayprism doctor --backend sway` to check advertised interfaces.
+
+The optional [Bubblewrap mode](SECURITY.md) hides the caller's home and project,
+uses a clean environment and isolates the client's network. If setup fails,
+the command exits 2 without running the client outside the sandbox. The proxy
+and compositor remain on the host. See [a real comparison](docs/evidence/qt5ct-sandbox.md).
+
 ## WayPrism Report
 
 ```sh
@@ -70,7 +85,7 @@ wayprism report --app "qt5ct 1.9" --weston-size 800x625 -- qt5ct
 The first command formats a saved result offline. The second tests a new
 process on each compositor. [Read a sample report](docs/evidence/qt5ct-report.md).
 Review it before sharing. CI and live Report use a fresh temporary home
-per compositor. They still share your permissions, working directory and
+per compositor. Without `--sandbox` they still share your permissions, working directory and
 network. See [profile options and exit codes](docs/en/CI.md).
 
 ## Guides

@@ -1,6 +1,6 @@
 ![WayPrism](assets/wayprism.png)
 
-[English](README.md) · **Português** · 0.1.0-beta.2
+[English](README.md) · **Português** · 0.1.0-beta.3
 
 Descubra onde um aplicativo Wayland parou de abrir a primeira janela.
 O WayPrism acompanha as mensagens entre um processo novo e o compositor.
@@ -39,6 +39,21 @@ Não precisa de sudo. Para usar outro destino, passe um caminho absoluto
 em `PREFIX`. O instalador recusa sobrescrever arquivos existentes.
 Confira a versão com `~/.local/bin/wayprism --version`.
 
+## Três compositores com isolamento do cliente
+
+```sh
+./wayprism doctor --backend sway
+./wayprism ci --backend all --sandbox -- ./meu-app
+```
+
+O modo `all` acrescenta o Sway à dupla padrão Cage e Weston. Sway e Cage
+usam wlroots. O Sway inicia sem carregar a configuração do seu desktop.
+
+Com `--sandbox`, o Bubblewrap oculta a pasta pessoal e o projeto, limpa o
+ambiente e separa a rede do cliente. Se o isolamento falhar, a execução
+termina com código 2. O proxy e o compositor continuam no host.
+[Limites e requisitos](docs/CI.md) · [Resultado real](docs/evidence/qt5ct-sandbox.md)
+
 ## WayPrism Report
 
 ```sh
@@ -48,14 +63,14 @@ Confira a versão com `~/.local/bin/wayprism --version`.
 
 O primeiro comando testa o app no Cage e no Weston. O segundo transforma
 um JSON já salvo em Markdown sem executar o app. Veja o [relato real](docs/evidence/qt5ct-report.md).
-CI e Report ao vivo usam um perfil temporário por compositor. O processo
+CI e Report ao vivo usam um perfil temporário por compositor. Sem `--sandbox`, o processo
 mantém as permissões do usuário e o acesso à rede. [Detalhes](docs/CI.md).
 
 ## Escolha a verificação
 
 - [WayPrism e Doctor](docs/CLI.md) — testar um aplicativo ou conferir as
   interfaces do ambiente, inclusive sem abrir janela.
-- [WayPrism CI](docs/CI.md) — comparar Cage e Weston, preservar o JSON e
+- [WayPrism CI](docs/CI.md) — comparar Cage, Weston e Sway, preservar o JSON e
   devolver o código de saída correto ao pipeline.
 - [Interpretar o diagnóstico](docs/DIAGNOSTICO.md) — identificar a última
   etapa, distinguir um erro do servidor de uma hipótese e escolher o próximo teste.

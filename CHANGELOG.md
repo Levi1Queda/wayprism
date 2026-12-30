@@ -1,5 +1,13 @@
 # WayPrism release notes
 
+## 0.1.0-beta.3 · preview
+
+- Add private Sway to run, Doctor, CI and Report. Select all three
+  compositors with `--backend all` in CI and live Report.
+- Add opt-in client isolation via `--sandbox`. No unsandboxed fallback.
+  See the [security policy](SECURITY.md) before running a client.
+- Include the client sandbox state in format 1 JSON and Markdown.
+
 ## 0.1.0-beta.2 · preview
 
 - Generate a local Markdown report from run, Doctor or CI JSON, or test

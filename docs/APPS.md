@@ -110,3 +110,33 @@ O pavucontrol é iniciado sem servidor de áudio. Não é um sandbox.
 Fedora 45 x86-64, Python 3.15.3, Cage 0.3.1, Weston 15.0.2, libwayland
 1.26.0, GTK 3.24.52 e 4.24.2, Qt 5.15.18 e 6.12.1, sdl2-compat 2.32.76
 e SDL 3.4.22. Weston veio de RPMs assinados extraídos temporariamente.
+
+## Beta 3 · isolamento e Sway
+
+A [nova bateria](evidence/sandbox-apps.jsonl) tem 24 execuções separadas
+do estudo anterior. Rodamos cada um de oito programas uma vez no Cage
+0.3.1, Weston 15.0.2 e Sway 1.12. Os três usam Pixman neste teste.
+Cage e Sway compartilham wlroots 0.20.2. Sway usa uma configuração
+mínima de janelas e Weston usa tela cheia.
+
+```sh
+python3 -I tests/apps.py --backend all --sandbox > sandbox-apps.jsonl
+```
+
+No Fedora 45 com Bubblewrap 0.13.1, o campo `sandbox` registrou
+`active` nas 24 execuções. Houve oito callbacks no Cage, oito no Sway
+e sete no Weston. O foot saiu com código 230 no Weston sem assento.
+Por isso o comando acima retornou 1. O teste do pavucontrol cobre a
+janela com um endereço de áudio privado sem servidor. O Writer fica fora
+dessa bateria porque seu teste prepara um perfil externo.
+
+Na [comparação adicional com qt5ct](evidence/qt5ct-sandbox.md), somente
+o Weston a 800 × 625 recusou o primeiro commit. Com 800 × 626, os três
+chegaram ao callback. Os tamanhos dos outros dois compositores não mudaram.
+
+A regressão local compara o mesmo processo dentro e fora do isolamento.
+Verifica arquivo de teste, diretório de trabalho, variável privada, conexão
+TCP ao loopback do host e namespaces de rede e de processos. Os ambientes
+de CI em contêiner podem impedir namespaces aninhados. Confira os testes
+marcados como ignorados. Para exigir isolamento na suíte, use
+`WAYPRISM_TEST_SANDBOX=1 python3 -I tests/test_wayprism.py`.

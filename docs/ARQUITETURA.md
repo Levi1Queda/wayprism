@@ -9,7 +9,7 @@ cliente lançado pelo teste
   ↕ WAYLAND_SOCKET (socket Unix herdado)
 WayPrism · retransmissão e observação
   ↕ socket Unix do display
-sessão selecionada, Cage ou Weston
+sessão selecionada, Cage, Weston ou Sway
 ```
 
 1. `display` seleciona uma sessão ou inicia um compositor privado.
@@ -51,9 +51,13 @@ teste é lançado nesse modo.
 
 O JSON registra etapas, identificadores, tamanhos, versões de interfaces
 e resultados. Não inclui o título da janela, os pixels ou o texto livre do
-erro de protocolo. O aplicativo herda o ambiente do usuário com os ajustes
+erro de protocolo. Sem `--sandbox`, o aplicativo herda o ambiente do usuário com os ajustes
 de display. Pode modificar arquivos e iniciar processos auxiliares. O teste
 controla o filho direto, sem garantir o encerramento de toda a árvore.
+
+Com [`--sandbox`](CI.md), um supervisor executado pelo Bubblewrap informa
+se o cliente iniciou e qual foi seu código de saída. A comunicação Wayland
+usa o descritor herdado. O proxy e o compositor ficam fora do isolamento.
 
 Use um perfil separado para dados pessoais. Para testar artefatos de origem
 desconhecida, use um ambiente isolado apropriado. Não trate o display privado
