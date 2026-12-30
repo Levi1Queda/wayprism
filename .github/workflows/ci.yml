@@ -41,6 +41,10 @@ jobs:
         run: |
           work=$(mktemp -d)
           cp -R wayprism tests install.sh LICENSE NOTICE "$work/"
+          # Headless Sway needs no scheduling capability. Fedora packages
+          # the binary with cap_sys_nice, unavailable in this container.
+          install -m 755 "$(command -v sway)" "$work/sway"
+          export PATH="$work:$PATH"
           chown -R 65534:65534 "$work"
           cd "$work"
           HOME="$work" setpriv --reuid=65534 --regid=65534 --clear-groups sh -eu -c '

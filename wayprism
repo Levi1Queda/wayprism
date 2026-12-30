@@ -456,6 +456,7 @@ def sandbox_command(command, fd):
         path = Path("/app/client")
     env = dict(PATH="/usr/bin:/bin", HOME="/home/client", XDG_RUNTIME_DIR="/run/client",
                TMPDIR="/tmp", LANG="C.UTF-8", WAYLAND_SOCKET=str(fd), XDG_SESSION_TYPE="wayland",
+               PULSE_SERVER="unix:/run/client/no-audio",
                GDK_BACKEND="wayland", GSK_RENDERER="cairo", GSETTINGS_BACKEND="memory",
                GTK_A11Y="none", QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",
                QT_WAYLAND_CLIENT_BUFFER_INTEGRATION="shm", SDL_VIDEO_DRIVER="wayland",
