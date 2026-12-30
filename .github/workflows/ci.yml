@@ -32,7 +32,7 @@ jobs:
               wayland-protocols cage weston xkb-data util-linux
           else
             dnf install -y --setopt=install_weak_deps=False git-core gcc pkgconf-pkg-config python3 \
-              wayland-devel wayland-protocols-devel cage weston xkeyboard-config libX11-common util-linux-core
+              wayland-devel wayland-protocols-devel cage weston xkeyboard-config libX11-common util-linux
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
