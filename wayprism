@@ -19,6 +19,9 @@ import tempfile
 import time
 
 
+VERSION = "0.1.0-beta.1"
+
+
 def word(data, index=0):
     return struct.unpack_from("=I", data, 4 * index)[0]
 
@@ -506,6 +509,7 @@ def main(argv):
         description={"run": __doc__, "doctor": "Check advertised interfaces without opening a window.",
                      "ci": "Run the same disposable client on private Cage and Weston displays."}[mode],
         epilog="See also 'wayprism doctor --help' and 'wayprism ci --help'." if mode == "run" else None)
+    parser.add_argument("--version", action="version", version=f"WayPrism {VERSION}")
     parser.add_argument("--json", action="store_true", help="emit a single JSON document")
     parser.add_argument("--timeout", type=float, default=5, help="deadline per probe in seconds (default 5)")
     choice = parser.add_mutually_exclusive_group()
