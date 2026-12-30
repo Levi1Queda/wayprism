@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -19,7 +20,8 @@ import tempfile
 import time
 
 
-VERSION = "0.1.0-beta.2"
+VERSION = "0.1.0-beta.3"
+BACKENDS = ("cage", "weston", "sway")
 
 
 def word(data, index=0):
@@ -326,7 +328,7 @@ def display(backend, size, fresh=False):
         return
 
     with tempfile.TemporaryDirectory(prefix="wayprism-") as runtime:
-        for key in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "SWAYSOCK", "I3SOCK"):
             env.pop(key, None)
         env["XDG_RUNTIME_DIR"] = runtime
         if fresh:
@@ -339,9 +341,15 @@ def display(backend, size, fresh=False):
                 env[key] = str(path)
             env["TMP"] = env["TEMP"] = env["TMPDIR"]
         compositor_env = env.copy()
-        if backend == "cage":
+        if backend in ("cage", "sway"):
             compositor_env.update(WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1",
                                   WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1")
+        if backend == "sway":
+            # Never load the user's config, startup commands or Xwayland.
+            config = Path(runtime) / "sway.conf"
+            config.write_text("xwayland disable\noutput * mode 1280x720\n")
+            cmd = ["sway", "-c", config]
+        elif backend == "cage":
             # Cage starts its own child. Keep it alive until our pipe closes.
             helper = 'import os, sys\nprint(os.environ["WAYLAND_DISPLAY"], flush=True)\nsys.stdin.read()'
             cmd = ["cage", "--", sys.executable, "-I", "-c", helper]
@@ -361,6 +369,17 @@ def display(backend, size, fresh=False):
                     name = os.read(host.stdout.fileno(), 128).decode("ascii").strip()
                     if not re.fullmatch("wayland-[0-9]+", name):
                         raise ValueError("Cage failed to create a headless display")
+                elif backend == "sway":
+                    deadline = time.monotonic() + 5
+                    while True:
+                        path = next((p for p in Path(runtime).glob("wayland-*")
+                                     if re.fullmatch(r"wayland-\d+", p.name) and p.is_socket()), None)
+                        if path:
+                            name = path.name
+                            break
+                        if host.poll() is not None or time.monotonic() >= deadline:
+                            raise ValueError("Sway failed to create a headless display")
+                        time.sleep(0.02)
                 else:
                     name = "wayland-test"
                     deadline = time.monotonic() + 5
@@ -395,17 +414,74 @@ def connect(server, env, timeout):
         raise ValueError(f"Cannot connect to Wayland ({error.strerror}). Check WAYLAND_DISPLAY and XDG_RUNTIME_DIR.") from error
 
 
-def observe(server, env, command, timeout):
+# Runs inside the namespaces. Only this supervisor writes to the status pipe.
+# Bubblewrap itself can exit 1 on setup failure, just like a real client.
+SUPERVISOR = """
+import os, subprocess, sys
+fd = int(os.environ["WAYLAND_SOCKET"])
+app = subprocess.Popen(sys.argv[1:], pass_fds=(fd,), stdout=subprocess.DEVNULL)
+os.close(fd)
+print("ready", flush=True)
+print(app.wait(), flush=True)
+"""
+
+
+def sandbox_command(command, fd):
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        raise ValueError("Sandbox requires bubblewrap (bwrap). Client not started.")
+    executable = shutil.which(command[0])
+    if not executable or not Path(executable).is_file():
+        raise ValueError("Sandbox client executable missing or not executable.")
+    path = Path(executable).resolve()
+    cmd = [bwrap, "--unshare-all", "--unshare-user", "--disable-userns",
+           "--new-session", "--die-with-parent", "--cap-drop", "ALL",
+           "--hostname", "wayprism", "--ro-bind", "/usr", "/usr",
+           "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
+           "--perms", "0700", "--dir", "/run/client", "--dir", "/home/client",
+           "--dir", "/work", "--chdir", "/work"]
+    for name in ("bin", "lib", "lib64", "sbin"):
+        if Path("/" + name).is_symlink():
+            cmd.extend(["--symlink", os.readlink("/" + name), "/" + name])
+        elif Path("/" + name).is_dir():
+            cmd.extend(["--ro-bind", "/" + name, "/" + name])
+    for system in ("/etc/ld.so.cache", "/etc/fonts"):
+        if Path(system).exists():
+            cmd.extend(["--ro-bind", system, system])
+    if Path("/usr/local").is_dir():
+        cmd.extend(["--tmpfs", "/usr/local"])
+    if not path.is_relative_to("/usr") or path.is_relative_to("/usr/local"):
+        # Expose only the selected executable, never the project directory.
+        cmd.extend(["--ro-bind", str(path), "/app/client"])
+        path = Path("/app/client")
+    env = dict(PATH="/usr/bin:/bin", HOME="/home/client", XDG_RUNTIME_DIR="/run/client",
+               TMPDIR="/tmp", LANG="C.UTF-8", WAYLAND_SOCKET=str(fd), XDG_SESSION_TYPE="wayland",
+               GDK_BACKEND="wayland", GSK_RENDERER="cairo", GSETTINGS_BACKEND="memory",
+               GTK_A11Y="none", QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",
+               QT_WAYLAND_CLIENT_BUFFER_INTEGRATION="shm", SDL_VIDEO_DRIVER="wayland",
+               SDL_VIDEODRIVER="wayland", SDL_RENDER_DRIVER="software", LIBGL_ALWAYS_SOFTWARE="1")
+    cmd.extend(["--", "/usr/bin/python3", "-I", "-S", "-c", SUPERVISOR, str(path), *command[1:]])
+    return cmd, env
+
+
+def observe(server, env, command, timeout, sandbox=False):
     window = FirstWindow()
     result = window.result
     client, child = socket.socketpair()
     with client, child:
-        env = dict(env, WAYLAND_SOCKET=str(child.fileno()))
+        if sandbox:
+            command, env = sandbox_command(command, child.fileno())
+        else:
+            env = dict(env, WAYLAND_SOCKET=str(child.fileno()))
         with subprocess.Popen(command, env=env, pass_fds=(child.fileno(),),
-                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if sandbox else subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL) as process:
             child.close()
             try:
+                if sandbox:
+                    if not select.select([process.stdout], [], [], 5)[0] or process.stdout.readline() != b"ready\n":
+                        raise ValueError("Sandbox startup failed. Check bwrap, user namespaces and the client executable.")
+                    result["sandbox"] = "active"
                 try:
                     status = relay(client, server, window, time.monotonic()+timeout)
                 except socket.timeout:
@@ -417,6 +493,11 @@ def observe(server, env, command, timeout):
                 # Give the app a chance to handle a terminal protocol event.
                 try:
                     code = process.wait(timeout=0.1)
+                    if sandbox:
+                        raw = process.stdout.readline()
+                        if not raw:
+                            raise ValueError("Sandbox stopped without a client exit status.")
+                        code = int(raw)
                     result["app_exit"] = code
                     if status not in ("protocol_error", "timeout"):
                         if code < 0:
@@ -437,7 +518,9 @@ def observe(server, env, command, timeout):
 def check(args, backend):
     row = {"format": 1, "backend": backend, "wayprism": VERSION,
            "python": ".".join(map(str, sys.version_info[:3])), "timeout": args.timeout, "mode": args.mode}
-    fresh = args.mode in ("ci", "report") and not args.inherit_profile
+    fresh = args.sandbox or (args.mode in ("ci", "report") and not args.inherit_profile)
+    if args.sandbox:
+        row["sandbox"] = "not_started"
     if args.mode != "doctor":
         row["profile"] = "temporary" if fresh else "inherited"
     if backend == "weston":
@@ -448,7 +531,7 @@ def check(args, backend):
             if args.mode == "doctor":
                 row.update(doctor(read_registry(server, args.timeout), args.require))
             else:
-                row.update(observe(server, env, args.client, args.timeout))
+                row.update(observe(server, env, args.client, args.timeout, args.sandbox))
     except (TimeoutError, socket.timeout):
         row.update(ok=False, status="timeout", message="Wayland connection deadline exceeded")
     except OSError as error:
@@ -478,6 +561,8 @@ def show(row, compact):
     label = row["backend"]
     if "output" in row:
         label += " " + row["output"]
+    if row.get("sandbox"):
+        label += " sandbox=" + row["sandbox"]
     verdict = "PASS" if row["ok"] else "FAIL"
     stage = f"  {row['last_stage']}" if row.get("last_stage") else ""
     print(f"{verdict}  {label}  {row['status']}{stage}")
@@ -549,7 +634,7 @@ def markdown(data, app):
     """Render selected structured fields only. Never interpolate free-form log text."""
     validate(data["format"] == 1 and type(data["ok"]) is bool)
     runs = data.get("runs", [data])
-    validate(isinstance(runs, list) and 1 <= len(runs) <= 2)
+    validate(isinstance(runs, list) and 1 <= len(runs) <= len(BACKENDS))
     validate(all(r["ok"] for r in runs) == data["ok"])
     is_doctor = "checks" in data or data.get("mode") == "doctor"
     title = "Wayland display requirements" if is_doctor else "Wayland window startup"
@@ -560,7 +645,7 @@ def markdown(data, app):
         lines += ["Expected a configure acknowledgment and a matching first-frame callback.", ""]
     for row in runs:
         backend, status = row["backend"], row["status"]
-        validate(row["format"] == 1 and backend in ("cage", "weston", "session"))
+        validate(row["format"] == 1 and backend in (*BACKENDS, "session"))
         validate(status in STATUSES and type(row["ok"]) is bool and row["ok"] == (status in ("complete", "ready")))
         size = row.get("output")
         if size is not None:
@@ -624,9 +709,14 @@ def markdown(data, app):
         if profile is not None:
             validate(profile in ("temporary", "inherited"))
             lines += [f"Profile `{profile}`", ""]
+        if "sandbox" in row:
+            validate(row["sandbox"] in ("active", "not_started"))
+            lines += [f"Client sandbox `{row['sandbox']}`", ""]
         if backend != "session" and row.get("mode") != "doctor":
             cmd = "wayprism ci" if "runs" in data or row.get("mode") in ("ci", "report") else "wayprism run"
             cmd += f" --backend {backend}"
+            if "sandbox" in row:
+                cmd += " --sandbox"
             if size:
                 cmd += f" --weston-size {size}"
             if profile == "inherited" and cmd.startswith("wayprism ci"):
@@ -674,8 +764,8 @@ def main(argv):
     parser = argparse.ArgumentParser(
         prog="wayprism" if mode == "run" else f"wayprism {mode}",
         description={"run": __doc__, "doctor": "Check advertised interfaces without opening a window.",
-                     "report": "Write Markdown from saved JSON or run a disposable client on Cage and Weston.",
-                     "ci": "Run the same disposable client on private Cage and Weston displays."}[mode],
+                     "report": "Write Markdown from saved JSON or run a disposable client on private displays.",
+                     "ci": "Compare a disposable client on private displays. Add Sway with --backend all."}[mode],
         epilog="See also 'wayprism doctor --help', 'wayprism ci --help' and 'wayprism report --help'." if mode == "run" else None)
     parser.add_argument("--version", action="version", version=f"WayPrism {VERSION}")
     matrix = mode in ("ci", "report")
@@ -688,9 +778,13 @@ def main(argv):
     if matrix:
         parser.add_argument("--inherit-profile", action="store_true", help="reuse caller HOME and XDG settings")
     parser.add_argument("--timeout", type=float, default=5, help="deadline per probe in seconds (default 5)")
+    parser.set_defaults(sandbox=False)
+    if mode != "doctor":
+        parser.add_argument("--sandbox", action="store_true",
+                            help="require Bubblewrap isolation for the client on private displays")
     choice = parser.add_mutually_exclusive_group()
-    choice.add_argument("--backend", choices=("cage", "weston"),
-                        help="select one private compositor (default both)" if matrix
+    choice.add_argument("--backend", choices=(*BACKENDS, "all") if matrix else BACKENDS,
+                        help="select one, or all including Sway (default Cage and Weston)" if matrix
                         else "start a private compositor (default selected session)")
     if not matrix:
         choice.add_argument("--headless", action="store_const", dest="backend", const="cage",
@@ -707,7 +801,7 @@ def main(argv):
         if args.app is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}", args.app):
             parser.error("expected a short public app label")
         if args.source is not None:
-            if not args.source or args.client or args.backend or args.weston_size or args.inherit_profile:
+            if not args.source or args.client or args.backend or args.weston_size or args.inherit_profile or args.sandbox:
                 parser.error("--from only reads JSON and cannot launch a client")
             return write_report(args, None)
         if args.output and os.path.lexists(args.output):
@@ -721,7 +815,9 @@ def main(argv):
             parser.error("expected -- COMMAND [ARGS...]")
     backends = ["cage", "weston"] if matrix else ["session"]
     if args.backend:
-        backends = [args.backend]
+        backends = list(BACKENDS) if args.backend == "all" else [args.backend]
+    if args.sandbox and ("session" in backends or getattr(args, "inherit_profile", False)):
+        parser.error("--sandbox requires a private backend and cannot inherit the caller profile")
     if args.weston_size and "weston" not in backends:
         parser.error("--weston-size requires the Weston backend")
     args.weston_size = args.weston_size or (1280, 720)

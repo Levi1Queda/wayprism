@@ -59,19 +59,21 @@ def measure(app, backend, size, home):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", action="append", choices=APPS, help="repeat to select apps (default all)")
-    parser.add_argument("--backend", choices=("cage", "weston"))
+    parser.add_argument("--backend", choices=("cage", "weston", "sway", "all"))
     parser.add_argument("--small", action="store_true", help="also run Weston at 800x480 and 640x360")
     parser.add_argument("--limits", action="store_true", help="also test fixed height boundaries on Weston")
     parser.add_argument("--repeat", type=int, default=1)
     args = parser.parse_args()
-    if args.repeat < 1 or (args.backend == "cage" and (args.small or args.limits)):
+    if args.repeat < 1 or (args.backend in ("cage", "sway") and (args.small or args.limits)):
         parser.error("use a positive repeat count and enable Weston for output sizes")
     code = 0
     for app in args.app or APPS:
         cases = []
-        if args.backend != "weston":
+        if args.backend in (None, "cage", "all"):
             cases.append(("cage", None))
-        if args.backend != "cage":
+        if args.backend in ("sway", "all"):
+            cases.append(("sway", None))
+        if args.backend in (None, "weston", "all"):
             sizes = ["1280x720"]
             if args.small:
                 sizes += ["800x480", "640x360"]

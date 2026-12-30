@@ -29,15 +29,15 @@ jobs:
             apt-get update
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
               ca-certificates git gcc libc6-dev pkg-config python3 libwayland-dev libwayland-bin \
-              wayland-protocols cage weston xkb-data util-linux
+              wayland-protocols cage weston sway bubblewrap xkb-data util-linux
           else
             dnf install -y --setopt=install_weak_deps=False git-core gcc pkgconf-pkg-config python3 \
-              wayland-devel wayland-protocols-devel cage weston xkeyboard-config libX11-common util-linux
+              wayland-devel wayland-protocols-devel cage weston sway bubblewrap xkeyboard-config libX11-common util-linux
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Verify installation, Doctor and both compositors without root
+      - name: Verify installation, Doctor and three compositors without root
         run: |
           work=$(mktemp -d)
           cp -R wayprism tests install.sh LICENSE NOTICE "$work/"
@@ -46,6 +46,8 @@ jobs:
           HOME="$work" setpriv --reuid=65534 --regid=65534 --clear-groups sh -eu -c '
             python3 --version
             weston --version
+            sway --version
+            bwrap --version
             ./install.sh
             "$HOME/.local/bin/wayprism" doctor --headless --json
             python3 -I tests/test_install.py

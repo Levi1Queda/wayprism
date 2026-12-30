@@ -87,6 +87,102 @@ class Integration(unittest.TestCase):
         self.assertEqual(report["ok"], code == 0)
         return report
 
+    @unittest.skipUnless(shutil.which("sway"), "Sway unavailable")
+    def test_sway_matrix(self):
+        row = self.probe_json("doctor", "--backend", "sway", "--require", "wl_seat")
+        self.assertEqual(row["status"], "ready")
+        report = self.probe_json("ci", "--backend", "all", "--", self.app, "valid")
+        self.assertEqual([r["backend"] for r in report["runs"]], ["cage", "weston", "sway"])
+        for r in report["runs"]:
+            self.assertEqual(r["last_stage"], "frame.done")
+        self.assertIn("Sway · PASS", self.report("--from", "-", saved=json.dumps(report)))
+        bad = self.probe_json("ci", "--backend", "sway", "--", self.app, "omit-ack", code=1)
+        self.assertEqual(bad["runs"][0]["finding"], "missing_ack_configure")
+
+    def test_sandbox_no_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "cage").symlink_to(shutil.which("cage"))
+            marker = folder / "ran"
+            for fail_startup in (False, True):
+                if fail_startup:
+                    (folder / "bwrap").symlink_to("/usr/bin/false")
+                row = self.probe_json("ci", "--backend", "cage", "--sandbox", "--",
+                                      "/usr/bin/touch", marker, PATH=directory, code=2)["runs"][0]
+                self.assertEqual(row["sandbox"], "not_started")
+                self.assertEqual(row["status"], "runner_error")
+                self.assertFalse(marker.exists())
+
+    def test_sandbox_rejects_live_or_inherited_profile(self):
+        for options in (["run"], ["ci", "--inherit-profile"], ["report", "--inherit-profile"]):
+            child = subprocess.run([sys.executable, "-I", self.probe, *options, "--sandbox",
+                                    "--", self.app, "valid"], capture_output=True)
+            self.assertEqual(child.returncode, 2)
+            self.assertIn(b"--sandbox requires", child.stderr)
+
+    def require_sandbox(self):
+        mandatory = os.getenv("WAYPRISM_TEST_SANDBOX") == "1"
+        supported = shutil.which("bwrap") and subprocess.run(
+            ["bwrap", "--unshare-all", "--unshare-user", "--disable-userns", "--ro-bind",
+             "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64",
+             "/lib64", "/usr/bin/true"], capture_output=True).returncode == 0
+        if not supported and not mandatory:
+            self.skipTest("Bubblewrap or unprivileged user namespaces unavailable")
+
+    def test_sandbox_boundaries(self):
+        self.require_sandbox()
+        # Positive control first. Use only synthetic canaries and a local listener.
+        script = """
+import os, socket, sys
+from pathlib import Path
+s = socket.socket()
+s.settimeout(0.5)
+reachable = s.connect_ex(("127.0.0.1", int(sys.argv[2]))) == 0
+visible = Path(sys.argv[1]).exists()
+inherited = "WAYPRISM_TEST_PRIVATE" in os.environ
+cwd = Path("host-marker").is_file()
+shared_net = os.readlink("/proc/self/ns/net") == sys.argv[3]
+shared_pid = os.readlink("/proc/self/ns/pid") == sys.argv[4]
+sys.exit(10 + visible + 2*reachable + 4*inherited + 8*cwd + 16*shared_net + 32*shared_pid)
+"""
+        marker = self.work / "host-marker"
+        marker.touch()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            for flags, expected in (([], 73), (["--sandbox"], 10)):
+                row = self.probe_json("ci", "--backend", "cage", *flags, "--", "/usr/bin/python3",
+                                      "-I", "-c", script, marker, str(listener.getsockname()[1]),
+                                      os.readlink("/proc/self/ns/net"), os.readlink("/proc/self/ns/pid"),
+                                      WAYPRISM_TEST_PRIVATE="canary", code=1)["runs"][0]
+                self.assertEqual(row["app_exit"], expected)
+                if flags:
+                    self.assertEqual(row["sandbox"], "active")
+
+    def test_sandbox_window_and_report(self):
+        self.require_sandbox()
+        selection = "all" if shutil.which("sway") else "cage"
+        data = self.probe_json("ci", "--backend", selection, "--sandbox", "--", self.app, "valid")
+        for row in data["runs"]:
+            self.assertEqual(row["sandbox"], "active")
+            self.assertEqual(row["last_stage"], "frame.done")
+        md = self.report("--from", "-", saved=json.dumps(data))
+        self.assertEqual(md.count("--sandbox"), len(data["runs"]))
+        self.assertNotIn(str(self.work), md)
+        failure = self.probe_json("ci", "--backend", "weston", "--sandbox", "--",
+                                  self.app, "omit-ack", code=1)["runs"][0]
+        self.assertEqual(failure["protocol_error"]["code"], 3)
+
+    def test_sandbox_process_outcomes(self):
+        self.require_sandbox()
+        for expected, script in (("timeout", "import signal;signal.pause()"),
+                                 ("crash", "import signal;signal.raise_signal(signal.SIGTERM)"),
+                                 ("client_error", "raise SystemExit(1)")):
+            row = self.probe_json("ci", "--backend", "cage", "--sandbox", "--timeout", "0.4",
+                                  "--", "/usr/bin/python3", "-c", script, code=1)["runs"][0]
+            self.assertEqual(row["status"], expected)
+            self.assertEqual(row["sandbox"], "active")
+
     def test_ci_profiles(self):
         script = """
 import os
