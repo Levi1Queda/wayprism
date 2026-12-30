@@ -22,15 +22,48 @@ for run in report["runs"]:
     print(run["backend"], run["status"], run.get("last_stage"),
           run.get("hint") or run.get("message", ""))
 PY
+  ./wayprism report --from first-window.json -o issue.md
 fi
 exit "$rc"
 ```
 
 For a single run use `./wayprism ci --backend cage -- ./my-app`.
 For a resolution comparison, select Weston twice with different
-`--weston-size` values. Prepare equivalent application profiles for each
-run. The two displays are isolated but the client inherits your environment.
-The [Writer case](CASES.md) illustrates why a shared profile can be misleading.
+`--weston-size` values.
+
+## Profiles and display isolation
+
+CI and live Report use a different temporary HOME, XDG runtime, config,
+data, cache, state and temp directories for each compositor. These are
+removed at the end. Use `--inherit-profile` to keep the caller's profile
+while still using private displays. Regular run always keeps the profile.
+
+This prevents preference leaks between cooperative clients. The current
+working directory, other environment variables, OS permissions and network
+remain shared. Explicit profile paths can also share state. Use a disposable
+runner without secrets for untrusted builds. The GitHub workflow runs each
+distribution in a container. The CLI itself does not start a container.
+
+## WayPrism Report
+
+```sh
+./wayprism report --from first-window.json -o issue.md
+./wayprism report --from docs/evidence/weston-doctor.json
+./wayprism report --app "qt5ct 1.9" --weston-size 800x625 -- qt5ct
+```
+
+Use `--from FILE` or `--from -` to convert one format 1 JSON document
+from run, Doctor or CI, up to 1 MiB. For JSONL, select one line. Conversion
+does not execute a client. A successful conversion returns 0 even when the
+original probe failed. Keep the original exit code in your job. Without
+`--from`, Report runs the CI matrix and propagates its exit code.
+
+Markdown goes to stdout or a new file with `-o`. Use a fresh artifact
+directory per job. Existing output files and invalid inputs return 2.
+The [sample report](../evidence/qt5ct-report.md) uses a placeholder for
+the executable. Report omits command arguments, free-form logs and custom
+Doctor interface names. The optional `--app` label is public. Review the
+draft and add safe version details. No issue is submitted.
 
 ## Exit codes
 

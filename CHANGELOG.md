@@ -1,5 +1,14 @@
 # WayPrism release notes
 
+## 0.1.0-beta.2 · preview
+
+- Generate a local Markdown report from run, Doctor or CI JSON, or test
+  both compositors directly with `wayprism report -- ./my-app`.
+- CI and live Report now start with a fresh temporary profile per backend.
+  Pass `--inherit-profile` to reuse the caller's settings.
+- Format 1 adds optional mode, tool version, Python version, timeout and
+  client profile fields. Existing beta.1 JSON remains readable.
+
 ## 0.1.0-beta.1 · preview
 
 - Trace the first XDG/SHM window of an existing application, including

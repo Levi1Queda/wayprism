@@ -6,6 +6,10 @@ Linux. Run tests as an unprivileged user with a disposable profile.
 - A private display isolates Wayland traffic from the desktop. The child
   still inherits environment variables, file permissions and network access.
   Use an isolated runner without secrets for third-party code.
+- CI and live Report set fresh HOME, XDG and temporary directories per
+  backend unless you choose `--inherit-profile`. The working directory is
+  shared. Regular run keeps the caller's profile. Explicit paths can bypass
+  profile separation. Review the public label passed to Report with `--app`.
 - The proxy forwards file descriptors and changes the peer credentials seen
   by the compositor. Do not use it for access-control decisions.
 - WayPrism stops the direct child. Helpers and detached processes can survive.

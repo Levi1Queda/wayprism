@@ -18,10 +18,44 @@ Escolha o tamanho do Weston com `--weston-size 800x480`. O Cage mantém sua
 própria resolução. Para isolar o efeito do tamanho, compare duas execuções
 do Weston mantendo as outras condições.
 
-**Controle o estado do app.** O CI reutiliza os arquivos de configuração do
-usuário entre os dois processos. Se o primeiro uso cria um perfil, prepare
-perfis equivalentes antes de cada execução. Veja o exemplo do Writer em
-[tests/apps.py](../tests/apps.py).
+## O que fica isolado
+
+O CI e o Report ao vivo criam um diretório por compositor. Cada processo
+recebe seu próprio display, `XDG_RUNTIME_DIR`, `HOME`, diretórios XDG de
+configuração, dados, estado e cache e pastas temporárias (`TMPDIR`, `TMP`,
+`TEMP`). Esses diretórios são removidos ao final. Para reaproveitar
+configurações, passe `--inherit-profile`. O display continua privado.
+O comando `run` mantém o perfil habitual, inclusive com `--headless`.
+
+Isso evita que um app que respeite essas variáveis carregue preferências
+criadas na execução anterior. O diretório de trabalho, outras variáveis
+de ambiente, arquivos acessíveis e rede continuam disponíveis. Caminhos
+absolutos de perfil passados ao app podem ser reutilizados. Para código
+não confiável use um executor descartável sem credenciais. O comando local
+não inicia uma VM ou contêiner. A suíte do GitHub usa contêineres por
+distribuição, com os dois compositores no mesmo job.
+
+## WayPrism Report
+
+```sh
+./wayprism report --from resultado.json -o relato.md
+./wayprism report --from docs/evidence/weston-doctor.json
+./wayprism report --app "qt5ct 1.9" --weston-size 800x625 -- qt5ct
+```
+
+Com `--from`, leia um documento JSON de formato 1 de até 1 MiB gerado
+por run, doctor ou ci. Use `--from -` para stdin. Para JSONL, selecione
+apenas uma linha. Nenhum app é executado. Converter com sucesso retorna
+0 mesmo se o diagnóstico original falhou. Preserve o código do CI no job.
+Sem `--from`, o Report executa o mesmo teste do CI e mantém seu código de
+saída. O Markdown vai para stdout ou para um arquivo novo com `-o`.
+Arquivo existente ou entrada inválida retorna 2.
+
+O [relato em inglês](evidence/qt5ct-report.md) inclui etapas, tamanhos,
+erros e comandos com o marcador `./my-app`. O Report usa campos selecionados.
+Exclui o caminho e os argumentos do app, texto livre e nomes de interfaces
+personalizadas do Doctor. O rótulo `--app` é público. Revise o arquivo e
+complete as versões antes de compartilhar. Nada é enviado automaticamente.
 
 ## Preservar evidência mesmo na falha
 
@@ -48,6 +82,7 @@ else
   echo "Sem relatório. Confira o comando e stderr." >&2
   exit 2
 fi
+./wayprism report --from resultado.json -o relato.md
 exit "$rc"
 ```
 

@@ -19,7 +19,7 @@ import tempfile
 import time
 
 
-VERSION = "0.1.0-beta.1"
+VERSION = "0.1.0-beta.2"
 
 
 def word(data, index=0):
@@ -317,7 +317,7 @@ def stop(process):
 
 
 @contextmanager
-def display(backend, size):
+def display(backend, size, fresh=False):
     env = os.environ.copy()
     env.pop("WAYLAND_DEBUG", None)
     env.pop("WAYLAND_SOCKET", None)
@@ -329,6 +329,15 @@ def display(backend, size):
         for key in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
         env["XDG_RUNTIME_DIR"] = runtime
+        if fresh:
+            # One profile per backend. Keep cwd and PATH so relative commands work.
+            for key, name in (("HOME", "home"), ("XDG_CONFIG_HOME", "config"),
+                              ("XDG_CACHE_HOME", "cache"), ("XDG_DATA_HOME", "data"),
+                              ("XDG_STATE_HOME", "state"), ("TMPDIR", "tmp")):
+                path = Path(runtime) / name
+                path.mkdir(mode=0o700)
+                env[key] = str(path)
+            env["TMP"] = env["TEMP"] = env["TMPDIR"]
         compositor_env = env.copy()
         if backend == "cage":
             compositor_env.update(WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1",
@@ -426,11 +435,15 @@ def observe(server, env, command, timeout):
 
 
 def check(args, backend):
-    row = {"format": 1, "backend": backend}
+    row = {"format": 1, "backend": backend, "wayprism": VERSION,
+           "python": ".".join(map(str, sys.version_info[:3])), "timeout": args.timeout, "mode": args.mode}
+    fresh = args.mode in ("ci", "report") and not args.inherit_profile
+    if args.mode != "doctor":
+        row["profile"] = "temporary" if fresh else "inherited"
     if backend == "weston":
         row["output"] = "%dx%d" % args.weston_size
     try:
-        with display(backend, args.weston_size) as env, socket.socket(socket.AF_UNIX) as server:
+        with display(backend, args.weston_size, fresh) as env, socket.socket(socket.AF_UNIX) as server:
             connect(server, env, args.timeout)
             if args.mode == "doctor":
                 row.update(doctor(read_registry(server, args.timeout), args.require))
@@ -502,21 +515,184 @@ def resolution(value):
     return width, height
 
 
+STAGES = {"registry", "toplevel", "toplevel.destroy", "set_min_size", "set_window_geometry",
+          "configure", "ack_configure", "frame.request", "attach", "commit.empty", "commit.buffer", "frame.done"}
+STATUSES = {"complete", "timeout", "client_closed", "disconnect", "client_error", "crash",
+            "protocol_error", "invalid_sequence", "window_closed", "runner_error", "ready", "requirements_failed"}
+
+
+def validate(condition):
+    if not condition:
+        raise ValueError("Invalid WayPrism format 1 report")
+
+
+def number(value):
+    validate(type(value) is int and -(2**31) <= value < 2**32)
+    return value
+
+
+def describe_event(event):
+    stage = event["stage"]
+    validate(stage in STAGES)
+    parts = [stage]
+    if "width" in event:
+        parts.append(f"{number(event['width'])}x{number(event['height'])}")
+    if event.get("fullscreen") is True:
+        parts.append("fullscreen")
+    for key in ("serial", "callback", "buffer", "surface", "xdg_surface"):
+        if key in event:
+            parts.append(f"{key}={number(event[key])}")
+    return " ".join(parts)
+
+
+def markdown(data, app):
+    """Render selected structured fields only. Never interpolate free-form log text."""
+    validate(data["format"] == 1 and type(data["ok"]) is bool)
+    runs = data.get("runs", [data])
+    validate(isinstance(runs, list) and 1 <= len(runs) <= 2)
+    validate(all(r["ok"] for r in runs) == data["ok"])
+    is_doctor = "checks" in data or data.get("mode") == "doctor"
+    title = "Wayland display requirements" if is_doctor else "Wayland window startup"
+    if app:
+        title += f" — `{app}`"
+    lines = ["# " + title, "", f"**{sum(r['ok'] is True for r in runs)} of {len(runs)} checks passed.**", ""]
+    if not is_doctor:
+        lines += ["Expected a configure acknowledgment and a matching first-frame callback.", ""]
+    for row in runs:
+        backend, status = row["backend"], row["status"]
+        validate(row["format"] == 1 and backend in ("cage", "weston", "session"))
+        validate(status in STATUSES and type(row["ok"]) is bool and row["ok"] == (status in ("complete", "ready")))
+        size = row.get("output")
+        if size is not None:
+            validate(backend == "weston" and re.fullmatch(r"[1-9][0-9]{0,3}x[1-9][0-9]{0,3}", size))
+        label = backend.capitalize() + (" " + size if size else "")
+        lines += [f"## {label} · {'PASS' if row['ok'] else 'FAIL'}", "", f"Status `{status}`", ""]
+        if "wayprism" in row and "python" in row:
+            for key in ("wayprism", "python"):
+                validate(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?", row[key]))
+            lines += [f"WayPrism {row['wayprism']} · Python {row['python']}", ""]
+        validate(("checks" in row) == (status in ("ready", "requirements_failed")))
+        if "checks" in row:
+            validate(isinstance(row["checks"], list) and row["checks"])
+            for check_item in row["checks"]:
+                name, state = check_item["interface"], check_item["status"]
+                validate(re.fullmatch("[a-zA-Z_][a-zA-Z_0-9]*", name) and state in ("missing", "too_old", "ok"))
+                if name not in IMPACT:
+                    name = "custom_interface"
+                advertised = check_item["advertised"]
+                version = "absent" if advertised is None else f"v{number(advertised)}"
+                level = "required" if check_item["required"] else "optional"
+                impact = IMPACT.get(name, "") if state == "missing" else ""
+                lines.append(f"- `{name}` {version} ({level}, minimum v{number(check_item['minimum'])}) — {state} {impact}".rstrip())
+            lines.append("")
+            continue
+        trace = row.get("trace", [])
+        validate(isinstance(trace, list) and len(trace) <= 256)
+        if status == "complete":
+            validate(trace and row["last_stage"] == "frame.done")
+        if status == "protocol_error":
+            validate("protocol_error" in row)
+        if trace:
+            events = [describe_event(event) for event in trace]
+            validate(row["last_stage"] == trace[-1]["stage"])
+            lines += [f"Last observed step `{row['last_stage']}`", "", "~~~text", *events, "~~~", ""]
+        if "shm" in row:
+            shm = row["shm"]
+            lines += [f"SHM buffer {number(shm['width'])}x{number(shm['height'])} pixels", ""]
+        if "app_exit" in row:
+            lines += [f"Client exit `{number(row['app_exit'])}`", ""]
+        if "protocol_error" in row:
+            err = row["protocol_error"]
+            name = err.get("interface") or "unknown"
+            validate(name in ("wl_display", "wl_registry", "wl_compositor", "wl_shm", "wl_shm_pool",
+                              "wl_surface", "xdg_wm_base", "xdg_surface", "xdg_toplevel", "unknown"))
+            code = number(err["code"])
+            kind = {("xdg_wm_base", 4): "invalid_surface_state",
+                    ("xdg_surface", 3): "unconfigured_buffer"}.get((name, code))
+            lines += [f"Server error `{name}#{number(err['id'])}` code {code}" +
+                      (f" (`{kind}`)" if kind else ""), ""]
+        finding = row.get("finding")
+        if finding:
+            validate(finding in HINTS or finding == "geometry_exceeds_fullscreen")
+            advice = HINTS.get(finding, "Compare the committed geometry with the acknowledged fullscreen limit.")
+            lines += [f"WayPrism finding `{finding}`", "", advice, ""]
+        elif status == "client_error" and row.get("last_stage") == "registry" and "wl_seat" not in row.get("globals", {}):
+            lines += ["No seat observed. Check whether this client requires input with Doctor.", ""]
+        elif status == "runner_error":
+            lines += ["Check the client executable, compositor and display setup.", ""]
+        profile = row.get("profile")
+        if profile is not None:
+            validate(profile in ("temporary", "inherited"))
+            lines += [f"Profile `{profile}`", ""]
+        if backend != "session" and row.get("mode") != "doctor":
+            cmd = "wayprism ci" if "runs" in data or row.get("mode") in ("ci", "report") else "wayprism run"
+            cmd += f" --backend {backend}"
+            if size:
+                cmd += f" --weston-size {size}"
+            if profile == "inherited" and cmd.startswith("wayprism ci"):
+                cmd += " --inherit-profile"
+            if "timeout" in row:
+                seconds = row["timeout"]
+                validate(type(seconds) in (float, int) and 0 < seconds <= 60)
+                if seconds != 5:
+                    cmd += f" --timeout {seconds}"
+            lines += ["Reproduction template", "", f"`{cmd} -- ./my-app`", ""]
+    if not is_doctor:
+        lines += ["## Before sharing", "",
+                  "Add the app and compositor versions, expected behavior and safe reproduction steps. "
+                  "Check whether the symptom persists without the proxy. A frame callback does not verify pixels.", ""]
+    lines += [f"_Rendered by WayPrism {VERSION}. Review before sharing._", ""]
+    return "\n".join(lines)
+
+
+def write_report(args, data):
+    try:
+        if args.source:
+            raw = sys.stdin.buffer.read(1048577) if args.source == "-" else None
+            if raw is None:
+                with open(args.source, "rb") as stream:
+                    raw = stream.read(1048577)
+            validate(len(raw) <= 1048576)
+            data = json.loads(raw)
+        content = markdown(data, args.app)
+        if args.output:
+            with open(args.output, "x", encoding="utf-8") as out:
+                out.write(content)
+        else:
+            sys.stdout.write(content)
+    except FileExistsError:
+        print("Output already exists. Choose a new file.", file=sys.stderr)
+        return 2
+    except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError, RecursionError):
+        print("Cannot create report. Check the format 1 JSON, app label and file permissions.", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv):
-    mode = argv.pop(0) if argv and argv[0] in ("doctor", "ci", "run") else "run"
+    mode = argv.pop(0) if argv and argv[0] in ("doctor", "ci", "run", "report") else "run"
     parser = argparse.ArgumentParser(
         prog="wayprism" if mode == "run" else f"wayprism {mode}",
         description={"run": __doc__, "doctor": "Check advertised interfaces without opening a window.",
+                     "report": "Write Markdown from saved JSON or run a disposable client on Cage and Weston.",
                      "ci": "Run the same disposable client on private Cage and Weston displays."}[mode],
-        epilog="See also 'wayprism doctor --help' and 'wayprism ci --help'." if mode == "run" else None)
+        epilog="See also 'wayprism doctor --help', 'wayprism ci --help' and 'wayprism report --help'." if mode == "run" else None)
     parser.add_argument("--version", action="version", version=f"WayPrism {VERSION}")
-    parser.add_argument("--json", action="store_true", help="emit a single JSON document")
+    matrix = mode in ("ci", "report")
+    if mode == "report":
+        parser.add_argument("--from", dest="source", metavar="FILE", help="read one JSON report, or - for stdin")
+        parser.add_argument("-o", "--output", help="create a new Markdown file (default stdout)")
+        parser.add_argument("--app", help="public app label for the title, e.g. qt5ct")
+    else:
+        parser.add_argument("--json", action="store_true", help="emit a single JSON document")
+    if matrix:
+        parser.add_argument("--inherit-profile", action="store_true", help="reuse caller HOME and XDG settings")
     parser.add_argument("--timeout", type=float, default=5, help="deadline per probe in seconds (default 5)")
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--backend", choices=("cage", "weston"),
-                        help="select one private compositor (default both)" if mode == "ci"
+                        help="select one private compositor (default both)" if matrix
                         else "start a private compositor (default selected session)")
-    if mode != "ci":
+    if not matrix:
         choice.add_argument("--headless", action="store_const", dest="backend", const="cage",
                             help="shorthand for --backend cage")
     parser.add_argument("--weston-size", type=resolution, metavar="WIDTHxHEIGHT", help="Weston output (default 1280x720)")
@@ -527,6 +703,15 @@ def main(argv):
         parser.add_argument("client", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...] (stopped after the probe)")
     args = parser.parse_args(argv)
     args.mode = mode
+    if mode == "report":
+        if args.app is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}", args.app):
+            parser.error("expected a short public app label")
+        if args.source is not None:
+            if not args.source or args.client or args.backend or args.weston_size or args.inherit_profile:
+                parser.error("--from only reads JSON and cannot launch a client")
+            return write_report(args, None)
+        if args.output and os.path.lexists(args.output):
+            parser.error("output already exists")
     if not 0 < args.timeout <= 60:
         parser.error("timeout must be greater than 0 and at most 60 seconds")
     if mode != "doctor":
@@ -534,7 +719,7 @@ def main(argv):
             args.client.pop(0)
         if not args.client:
             parser.error("expected -- COMMAND [ARGS...]")
-    backends = ["cage", "weston"] if mode == "ci" else ["session"]
+    backends = ["cage", "weston"] if matrix else ["session"]
     if args.backend:
         backends = [args.backend]
     if args.weston_size and "weston" not in backends:
@@ -542,8 +727,12 @@ def main(argv):
     args.weston_size = args.weston_size or (1280, 720)
     rows = [check(args, backend) for backend in backends]
     ok = all(row["ok"] for row in rows)
-    if args.json:
-        print(json.dumps(dict(format=1, ok=ok, runs=rows) if mode == "ci" else rows[0]))
+    data = dict(format=1, ok=ok, runs=rows) if matrix else rows[0]
+    if mode == "report":
+        if write_report(args, data):
+            return 2
+    elif args.json:
+        print(json.dumps(data))
     else:
         for row in rows:
             show(row, compact=mode == "ci")

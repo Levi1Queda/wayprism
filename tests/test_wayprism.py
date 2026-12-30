@@ -87,6 +87,72 @@ class Integration(unittest.TestCase):
         self.assertEqual(report["ok"], code == 0)
         return report
 
+    def test_ci_profiles(self):
+        script = """
+import os
+from pathlib import Path
+for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+            "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"):
+    folder = Path(os.environ[key])
+    (folder / ("marker_" + key)).touch(exist_ok=False)
+"""
+        fake = self.work / "fake-home"
+        fake.mkdir()
+        result = self.probe_json("ci", "--", sys.executable, "-I", "-c", script,
+                                 HOME=str(fake), XDG_CONFIG_HOME=str(fake), code=1)
+        for row in result["runs"]:
+            self.assertEqual(row["profile"], "temporary")
+            self.assertEqual(row["app_exit"], 0)
+        self.assertFalse(list(fake.iterdir()))
+
+    def test_opt_in_profile(self):
+        script = "import os,sys;sys.exit(0 if os.environ['HOME']==sys.argv[1] else 1)"
+        result = self.probe_json("ci", "--inherit-profile", "--", sys.executable, "-I", "-c",
+                                 script, self.work, HOME=str(self.work), code=1)
+        self.assertTrue(all(r["app_exit"] == 0 and r["profile"] == "inherited" for r in result["runs"]))
+
+    def report(self, *args, saved=None, code=0):
+        proc = subprocess.run([sys.executable, "-I", self.probe, "report", *args], cwd=self.work,
+                              input=saved, text=True, capture_output=True, timeout=20)
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        return proc.stdout
+
+    def test_report_live(self):
+        md = self.report("--app", "Example", "--weston-size", "640x360", "--", self.app, "oversize", code=1)
+        for visible in ("Example", "Cage · PASS", "Weston 640x360 · FAIL", "geometry_exceeds_fullscreen",
+                        "invalid_surface_state", "commit.buffer", "640x616", "temporary"):
+            self.assertIn(visible, md)
+        for hidden in ("private test title", str(self.work), "test client", "oversize"):
+            self.assertNotIn(hidden, md)
+
+    def test_report_offline(self):
+        data = self.probe_json("ci", "--backend", "weston", "--", self.app, "omit-ack", code=1)
+        data["runs"][0].update(hint="PRIVATE", message="PRIVATE", args=["PRIVATE"])
+        source = self.work / "saved.json"
+        source.write_text(json.dumps(data))
+        out = self.work / "report.md"
+        self.report("--from", source, "-o", out)
+        md = out.read_text()
+        self.assertNotIn("PRIVATE", md)
+        self.assertIn("missing_ack_configure", md)
+        self.assertIn("unconfigured_buffer", md)
+        self.report("--from", source, "-o", out, code=2)
+        self.assertEqual(md, out.read_text())
+        self.assertEqual(md, self.report("--from", "-", saved=source.read_text()))
+        self.report("--from", source, "--", self.app, "valid", code=2)
+
+    def test_doctor_report(self):
+        data = self.probe_json("doctor", "--headless", "--require", "private_global", code=1)
+        md = self.report("--from", "-", saved=json.dumps(data))
+        self.assertIn("requirements_failed", md)
+        self.assertIn("wl_shm", md)
+        self.assertNotIn("private_global", md)
+
+    def test_invalid_report(self):
+        for content in ("{", "[]", '{"format":2}', '{"format":1,"ok":true,"runs":[]}',
+                        '{"format":1,"ok":true,"backend":"cage","status":"complete","trace":[]}'):
+            self.assertEqual("", self.report("--from", "-", saved=content, code=2))
+
     def test_doctor(self):
         self.probe_json("doctor", "--headless", "--require", "wl_compositor:1")
         row = self.probe_json("doctor", "--backend", "weston", "--require", "wp_not_present",

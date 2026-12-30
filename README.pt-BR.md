@@ -1,6 +1,6 @@
 ![WayPrism](assets/wayprism.png)
 
-[English](README.md) · **Português** · 0.1.0-beta.1
+[English](README.md) · **Português** · 0.1.0-beta.2
 
 Descubra onde um aplicativo Wayland parou de abrir a primeira janela.
 O WayPrism acompanha as mensagens entre um processo novo e o compositor.
@@ -38,6 +38,18 @@ Rode `./install.sh` na raiz. Por padrão, o programa vai para
 Não precisa de sudo. Para usar outro destino, passe um caminho absoluto
 em `PREFIX`. O instalador recusa sobrescrever arquivos existentes.
 Confira a versão com `~/.local/bin/wayprism --version`.
+
+## WayPrism Report
+
+```sh
+./wayprism report --app "qt5ct 1.9" --weston-size 800x625 -- qt5ct
+./wayprism report --from resultado.json -o relato.md
+```
+
+O primeiro comando testa o app no Cage e no Weston. O segundo transforma
+um JSON já salvo em Markdown sem executar o app. Veja o [relato real](docs/evidence/qt5ct-report.md).
+CI e Report ao vivo usam um perfil temporário por compositor. O processo
+mantém as permissões do usuário e o acesso à rede. [Detalhes](docs/CI.md).
 
 ## Escolha a verificação
 

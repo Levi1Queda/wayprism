@@ -1,6 +1,6 @@
 ![WayPrism — Find out why a Wayland window failed to open](assets/wayprism.png)
 
-**0.1.0-beta.1** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
+**0.1.0-beta.2** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
 
 WayPrism follows an app's first Wayland window from configuration to the
 first frame callback. Run an existing executable, compare it on Cage and
@@ -59,6 +59,19 @@ with their headless backends, Pixman and, for Weston, kiosk shell.
 **Scope** — one connection, the first XDG toplevel, a shared-memory buffer
 and a client that honors `WAYLAND_SOCKET`. GPU buffers, existing instances
 and applications that delegate startup may give inconclusive results.
+
+## WayPrism Report
+
+```sh
+wayprism report --from first-window.json -o issue.md
+wayprism report --app "qt5ct 1.9" --weston-size 800x625 -- qt5ct
+```
+
+The first command formats a saved result offline. The second tests a new
+process on each compositor. [Read a sample report](docs/evidence/qt5ct-report.md).
+Review it before sharing. CI and live Report use a fresh temporary home
+per compositor. They still share your permissions, working directory and
+network. See [profile options and exit codes](docs/en/CI.md).
 
 ## Guides
 
