@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Opt-in first-window survey of installed Linux applications. No live display."""
 import argparse
 import json

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// Modified by WayPrism contributors from Blood Wayland 0.1.8. See NOTICE.
 // Independent libwayland peer. No SDK, instrumentation or diagnostic output.
 #define _GNU_SOURCE
 #include <assert.h>

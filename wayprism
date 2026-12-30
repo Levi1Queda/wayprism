@@ -1,4 +1,7 @@
 #!/usr/bin/env -S python3 -I
+# SPDX-License-Identifier: Apache-2.0 AND MIT
+# Modified by WayPrism contributors from Blood Wayland 0.1.8. See NOTICE.
+# WayPrism additions are licensed under Apache-2.0. See LICENSE.
 """WayPrism checks a Wayland session or the first XDG/SHM window of a disposable client."""
 # Derived from blood-wayland 0.1.8 tools/diagnose.py.
 # MIT License
