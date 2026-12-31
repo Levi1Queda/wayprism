@@ -1,5 +1,12 @@
 # WayPrism release notes
 
+## 0.1.0-beta.5 · preview
+
+- Compare traces offline, minimize size-related requests in a reproduced
+  protocol rejection and edit the target height in a standalone HTML page.
+- Check frame callbacks before and after virtual output removal at different
+  scales on private Sway. See the [lab guide](docs/en/LAB.md).
+
 ## 0.1.0-beta.4 · preview
 
 - Save a supported first-window trace with `record`. Rebuild its XDG/SHM

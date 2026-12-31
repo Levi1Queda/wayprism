@@ -20,7 +20,7 @@ import tempfile
 import time
 
 
-VERSION = "0.1.0-beta.4"
+VERSION = "0.1.0-beta.5"
 BACKENDS = ("cage", "weston", "sway")
 
 
@@ -173,6 +173,108 @@ class FirstWindow:
             self.record("frame.done", callback=obj)
 
 
+class OutputLab(FirstWindow):
+    """Observe one surface before and after unplugging a private Sway output."""
+
+    def __init__(self, runtime):
+        super().__init__()
+        self.runtime = Path(runtime)
+        self.outputs = {}
+        self.owners = {}
+        self.scales = {}
+        self.destinations = {}
+        self.output = None
+        self.attached = None
+        self.requested = set()
+        self.outstanding = {}
+        self.sample = None
+        self.samples = []
+        self.result["samples"] = self.samples
+
+    def request(self, obj, op, data):
+        super().request(obj, op, data)
+        kind = self.objects.get(obj)
+        if kind == "wl_registry" and op == 0:
+            name = data[8:7+word(data, 1)]
+            if name in (b"wl_output", b"wp_viewporter", b"wp_fractional_scale_manager_v1"):
+                self.objects[word(data, -1)] = name.decode("ascii")
+        elif op == 1 and kind in ("wp_viewporter", "wp_fractional_scale_manager_v1"):
+            child, surface = word(data), word(data, 1)
+            self.objects[child] = "viewport" if kind == "wp_viewporter" else "fractional"
+            self.owners[child] = surface
+        elif kind == "viewport" and op == 2:
+            size = struct.unpack_from("=ii", data)
+            self.destinations[self.owners[obj]] = size if min(size) > 0 else None
+        elif obj == self.surface:
+            if op == 1:
+                self.attached = self.buffers.get(word(data))
+            elif op == 3:
+                self.requested.add(word(data))
+            elif op == 6:
+                if self.attached and self.scales.get(obj):
+                    for callback in self.requested:
+                        self.outstanding[callback] = (self.scales[obj], self.attached, self.destinations.get(obj))
+                self.attached = None
+                self.requested.clear()
+
+    def event(self, obj, op, data):
+        super().event(obj, op, data)
+        self.done = False  # Only advance() can complete the two-output test.
+        kind = self.objects.get(obj)
+        if obj == 1 and op == 1:
+            old = word(data)
+            for mapping in (self.outputs, self.owners, self.destinations, self.scales, self.outstanding):
+                mapping.pop(old, None)
+        elif kind == "wl_output" and op == 4:
+            name = data[4:3+word(data)]
+            if name in (b"HEADLESS-1", b"HEADLESS-2"):
+                self.outputs[obj] = name.decode("ascii")
+        elif obj == self.surface and op == 0:
+            self.output = self.outputs.get(word(data))
+        elif kind == "fractional" and op == 0:
+            self.scales[self.owners[obj]] = word(data)
+        elif obj in self.outstanding and op == 0:
+            scale, size, logical = self.outstanding.pop(obj)
+            if scale == (150 if self.samples else 120):
+                # A toolkit can briefly reuse its 1x buffer after the output changes.
+                # Wait for a commit at the requested density, allowing pixel rounding.
+                if not logical or any(abs(pixels * 120 - units * scale) > 120
+                                      for pixels, units in zip(size, logical)):
+                    self.result["unconfirmed_frames"] = self.result.get("unconfirmed_frames", 0) + 1
+                    return
+                self.sample = dict(scale_120=scale, callback=obj, buffer=list(size),
+                                   viewport=list(logical))
+
+    def advance(self):
+        target = "HEADLESS-2" if self.samples else "HEADLESS-1"
+        if self.output != target or self.sample is None:
+            return
+        self.samples.append(dict(self.sample, output=target))
+        self.record("output.frame", callback=self.sample["callback"])
+        if target == "HEADLESS-2":
+            self.done = True
+            return
+        # Never use the desktop's SWAYSOCK. Only accept a socket in our own runtime.
+        sockets = [p for p in self.runtime.glob("sway-ipc.*.sock") if not p.is_symlink() and p.is_socket()]
+        if len(sockets) != 1:
+            raise ValueError("Private Sway IPC socket unavailable")
+        try:
+            proc = subprocess.run(["swaymsg", "-r", "-s", str(sockets[0]), "output HEADLESS-1 disable"],
+                                  capture_output=True, timeout=2)
+        except FileNotFoundError:
+            raise ValueError("Output lab requires swaymsg on PATH")
+        except subprocess.TimeoutExpired:
+            raise ValueError("Private Sway did not confirm output removal")
+        reply = json.loads(proc.stdout) if proc.returncode == 0 else None
+        if not (isinstance(reply, list) and len(reply) == 1 and isinstance(reply[0], dict)
+                and reply[0].get("success") is True):
+            raise ValueError("Private Sway failed to disable the first output")
+        self.record("output.disable")
+        self.output = self.sample = self.attached = None
+        self.requested.clear()
+        self.outstanding.clear()
+
+
 class Stream:
     """Wayland messages can straddle recvmsg calls, independently in each direction."""
 
@@ -228,6 +330,8 @@ def relay(client, server, window, deadline):
                 return "disconnect" if src == server else "client_closed"
             if "protocol_error" in window.result:
                 return "protocol_error"
+            if isinstance(window, OutputLab):
+                window.advance()
             if window.done:
                 return "complete" if "finding" not in window.result else "invalid_sequence"
             if window.closed:
@@ -323,7 +427,7 @@ def stop(process):
 
 
 @contextmanager
-def display(backend, size, fresh=False):
+def display(backend, size, fresh=False, lab=False):
     env = os.environ.copy()
     env.pop("WAYLAND_DEBUG", None)
     env.pop("WAYLAND_SOCKET", None)
@@ -352,6 +456,12 @@ def display(backend, size, fresh=False):
             # Never load the user's config, startup commands or Xwayland.
             config = Path(runtime) / "sway.conf"
             config.write_text("xwayland disable\noutput * mode 1280x720\n")
+            if lab:
+                compositor_env["WLR_HEADLESS_OUTPUTS"] = "2"
+                config.write_text("xwayland disable\ndefault_border none\n"
+                                  "output HEADLESS-1 mode 1280x720 pos 0 0 scale 1\n"
+                                  "output HEADLESS-2 mode 1600x900 pos 1280 0 scale 1.25\n"
+                                  "focus output HEADLESS-1\n")
             cmd = ["sway", "-c", config]
         elif backend == "cage":
             # Cage starts its own child. Keep it alive until our pipe closes.
@@ -469,8 +579,8 @@ def sandbox_command(command, fd):
     return cmd, env
 
 
-def observe(server, env, command, timeout, sandbox=False):
-    window = FirstWindow()
+def observe(server, env, command, timeout, sandbox=False, lab=False):
+    window = OutputLab(env["XDG_RUNTIME_DIR"]) if lab else FirstWindow()
     result = window.result
     client, child = socket.socketpair()
     with client, child:
@@ -513,6 +623,9 @@ def observe(server, env, command, timeout, sandbox=False):
                     pass
             finally:
                 stop(process)
+    if lab and status == "timeout":
+        result["hint"] = ("No matching 125% SHM buffer and callback after output removal." if window.samples else
+                          "Need wl_output.name, fractional scale, viewport destination and a 100% SHM callback.")
     result.update(status=status, ok=status == "complete",
                   last_stage=window.trace[-1]["stage"] if window.trace else None)
     if status == "client_error" and result["last_stage"] == "registry" and "wl_seat" not in result["globals"]:
@@ -570,6 +683,8 @@ def replay_steps(row):
     size = dimensions(row["shm"])
     trace = row["trace"]
     validate(isinstance(trace, list) and 1 <= len(trace) <= 256)
+    if any(e["stage"] in ("output.frame", "output.disable") for e in trace):
+        raise ReplayError("The output lab uses two screens. Replay requires a first-window trace.")
     validate(trace[0]["stage"] == "registry" and trace[-1]["stage"] == row["last_stage"])
     # A toolkit may replace its provisional role before attaching any content.
     # Only rebuild the final role, including its own configure and ACK.
@@ -758,7 +873,7 @@ def replay(server, args):
 def check(args, backend):
     row = {"format": 1, "backend": backend, "wayprism": VERSION,
            "python": ".".join(map(str, sys.version_info[:3])), "timeout": args.timeout, "mode": args.mode}
-    fresh = args.sandbox or args.mode in ("replay", "record") or (args.mode in ("ci", "report") and not args.inherit_profile)
+    fresh = args.sandbox or args.mode in ("replay", "record", "lab") or (args.mode in ("ci", "report") and not args.inherit_profile)
     if args.sandbox:
         row["sandbox"] = "not_started"
     if args.mode != "doctor":
@@ -766,14 +881,14 @@ def check(args, backend):
     if backend == "weston":
         row["output"] = "%dx%d" % args.weston_size
     try:
-        with display(backend, args.weston_size, fresh) as env, socket.socket(socket.AF_UNIX) as server:
+        with display(backend, args.weston_size, fresh, args.mode == "lab") as env, socket.socket(socket.AF_UNIX) as server:
             connect(server, env, args.timeout)
             if args.mode == "replay":
                 row.update(replay(server, args))
             elif args.mode == "doctor":
                 row.update(doctor(read_registry(server, args.timeout), args.require))
             else:
-                row.update(observe(server, env, args.client, args.timeout, args.sandbox))
+                row.update(observe(server, env, args.client, args.timeout, args.sandbox, args.mode == "lab"))
     except (TimeoutError, socket.timeout):
         row.update(ok=False, status="timeout", message="Wayland connection deadline exceeded")
     except OSError as error:
@@ -808,6 +923,11 @@ def show(row, compact):
     verdict = "PASS" if row["ok"] else "FAIL"
     stage = f"  {row['last_stage']}" if row.get("last_stage") else ""
     print(f"{verdict}  {label}  {row['status']}{stage}")
+    for sample in row.get("samples", []):
+        w, h = sample["buffer"]
+        logical = sample["viewport"]
+        size = f"{logical[0]}x{logical[1]}" if logical else "unknown"
+        print(f"  {sample['output']}  {sample['scale_120']/1.2:.0f}%  viewport {size}  SHM {w}x{h}  callback {sample['callback']}")
     for check in row.get("checks", []):
         version = check["advertised"]
         tag = "OK" if check["status"] == "ok" else "FAIL" if check["required"] else "INFO"
@@ -842,7 +962,7 @@ def resolution(value):
     return width, height
 
 
-STAGES = {"registry", "toplevel", "toplevel.destroy", "set_min_size", "set_window_geometry",
+STAGES = {"output.frame", "output.disable", "registry", "toplevel", "toplevel.destroy", "set_min_size", "set_window_geometry",
           "configure", "ack_configure", "frame.request", "attach", "commit.empty", "commit.buffer", "frame.done"}
 STATUSES = {"complete", "timeout", "client_closed", "disconnect", "client_error", "crash",
             "protocol_error", "invalid_sequence", "window_closed", "runner_error", "ready", "requirements_failed"}
@@ -883,7 +1003,9 @@ def markdown(data, app):
     if app:
         title += f" — `{app}`"
     lines = ["# " + title, "", f"**{sum(r['ok'] is True for r in runs)} of {len(runs)} checks passed.**", ""]
-    if not is_doctor:
+    if data.get("mode") == "lab":
+        lines += ["Expected matching SHM callbacks at 100% and 125% after a virtual output change.", ""]
+    elif not is_doctor:
         lines += ["Expected a configure acknowledgment and a matching first-frame callback.", ""]
     for row in runs:
         backend, status = row["backend"], row["status"]
@@ -916,7 +1038,7 @@ def markdown(data, app):
         trace = row.get("trace", [])
         validate(isinstance(trace, list) and len(trace) <= 256)
         if status == "complete":
-            validate(trace and row["last_stage"] == "frame.done")
+            validate(trace and row["last_stage"] == ("output.frame" if row.get("mode") == "lab" else "frame.done"))
         if status == "protocol_error":
             validate("protocol_error" in row)
         if trace:
@@ -954,7 +1076,17 @@ def markdown(data, app):
         if "sandbox" in row:
             validate(row["sandbox"] in ("active", "not_started"))
             lines += [f"Client sandbox `{row['sandbox']}`", ""]
-        if row.get("mode") == "replay":
+        if row.get("mode") == "lab":
+            for sample in row.get("samples", []):
+                width, height = map(number, sample["buffer"])
+                logical = "unknown"
+                if sample["viewport"]:
+                    a, b = map(number, sample["viewport"])
+                    logical = f"{a}x{b}"
+                lines += [f"Scale {number(sample['scale_120'])}/120 · viewport {logical} · SHM {width}x{height}", ""]
+            cmd = "wayprism lab" + (" --sandbox" if "sandbox" in row else "")
+            lines += [f"`{cmd} -- ./my-app`", ""]
+        elif row.get("mode") == "replay":
             if "replay" in row:
                 info = row["replay"]
                 validate(type(info["matched"]) is bool and info["source"] in (*BACKENDS, "session"))
@@ -1003,6 +1135,146 @@ def write_report(args, data):
     except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError, RecursionError):
         print("Cannot create report. Check the format 1 JSON, app label and file permissions.", file=sys.stderr)
         return 2
+    return 0
+
+
+def diff_signature(row):
+    """Normalize connection-local identifiers while retaining their relationships."""
+    ids = {"object": {}, "serial": {}, "callback": {}, "buffer": {}}
+    signature = []
+    for event in row.get("trace", []):
+        fields = []
+        for name in ("serial", "callback", "surface", "xdg_surface", "buffer", "width", "height", "fullscreen"):
+            if name not in event:
+                continue
+            value = event[name]
+            if name in ("serial", "callback", "surface", "xdg_surface", "buffer"):
+                mapping = ids.get(name, ids["object"])
+                value = mapping.setdefault(value, len(mapping)+1) if value or name == "serial" else 0
+            if name == "fullscreen":
+                validate(type(value) is bool)
+            else:
+                number(value)
+            fields.append((name, value))
+        signature.append((event["stage"], sorted(fields)))
+    return signature
+
+
+def diff_command(argv):
+    parser = argparse.ArgumentParser(prog="wayprism diff", description="Compare format 1 JSON runs offline.")
+    parser.add_argument("before")
+    parser.add_argument("after")
+    parser.add_argument("--source", choices=(*BACKENDS, "session"))
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    def load(path):
+        data = read_json(path)
+        markdown(data, None)  # Validate stages and status without emitting free-form text.
+        rows = data.get("runs", [data])
+        if args.source:
+            rows = [r for r in rows if r["backend"] == args.source]
+        validate(len(rows) == 1 and "trace" in rows[0])
+        return rows[0]
+
+    try:
+        a, b = load(args.before), load(args.after)
+        left, right = diff_signature(a), diff_signature(b)
+        change = None
+        for i in range(max(len(left), len(right))):
+            if left[i:i+1] != right[i:i+1]:
+                def line(row, sig):
+                    if i >= len(sig):
+                        return "(end)"
+                    event = row["trace"][i]
+                    return describe_event(dict(event, **dict(sig[i][1])))
+                change = dict(step=i+1, before=line(a, left), after=line(b, right))
+                break
+        fields = {}
+        for name in ("status", "finding", "protocol_error", "shm", "output", "backend", "app_exit", "samples"):
+            pair = [row.get(name) for row in (a, b)]
+            if name == "app_exit" and None in pair:
+                continue
+            if name == "samples":
+                pair = [[(number(e["scale_120"]), list(map(number, e["buffer"])),
+                          list(map(number, e["viewport"]))) for e in samples or []] for samples in pair]
+            if name == "protocol_error":
+                pair = [f"{e.get('interface')} error {e['code']}" if e else None for e in pair]
+            if name == "shm":
+                pair = [f"{number(e['width'])}x{number(e['height'])}" if e else None for e in pair]
+            if pair[0] != pair[1]:
+                fields[name] = pair
+    except (KeyError, TypeError, OSError, ValueError, IndexError, AttributeError, RecursionError):
+        parser.error("expected two format 1 traces, select one backend with --source for CI JSON")
+    different = bool(change or fields)
+    if args.json:
+        print(json.dumps(dict(different=different, first_change=change, fields=fields)))
+    else:
+        if change:
+            print("Step {step}  {before} -> {after}".format(**change))
+        for field, (old, new) in fields.items():
+            print(f"{field}  {old} -> {new}")
+        if not different:
+            print("No change in normalized stages or outcomes.")
+    return int(different)
+
+
+def minimize_command(argv):
+    parser = argparse.ArgumentParser(prog="wayprism minimize",
+        description="Test removal of size requests while retaining the same protocol rejection.")
+    parser.add_argument("file")
+    parser.add_argument("--source", choices=(*BACKENDS, "session"))
+    parser.add_argument("-o", "--output", required=True)
+    args = parser.parse_args(argv)
+    if os.path.lexists(args.output):
+        parser.error("output already exists")
+    try:
+        original = replay_source(read_json(args.file), args.source)
+        validate(original["status"] == "protocol_error")
+        replay_steps(original)
+        validate(len(original["trace"]) <= 64)
+    except (KeyError, TypeError, OSError, ValueError, IndexError, AttributeError, RecursionError, argparse.ArgumentTypeError):
+        parser.error("expected one replayable protocol rejection with at most 64 stages")
+    args.mode = "replay"
+    args.timeout = 5
+    args.sandbox = False
+    args.capture = original
+    args.weston_size = resolution(original.get("output", "1280x720")) if original["backend"] == "weston" else (1280, 720)
+    backend = original["backend"] if original["backend"] != "session" else "cage"
+
+    def attempt(trace):
+        args.steps = replay_steps(dict(original, trace=trace))
+        result = check(args, backend)
+        if result["status"] == "runner_error":
+            parser.error(result["message"])
+        return result if result["replay"]["matched"] else None
+
+    trace = list(original["trace"])
+    if not attempt(trace):
+        print("Original rejection did not reproduce. No file written.", file=sys.stderr)
+        return 1
+    removed = 0
+    start = max(i for i, event in enumerate(trace) if event["stage"] == "toplevel")
+    for i in range(len(trace)-1, start, -1):
+        if trace[i]["stage"] not in ("set_min_size", "set_window_geometry"):
+            continue
+        candidate = trace[:i] + trace[i+1:]
+        if attempt(candidate):
+            trace = candidate
+            removed += 1
+    # Write only a fresh observation, never copy arbitrary source fields.
+    result = attempt(trace)
+    if result is None:
+        print("Final verification changed. No file written.", file=sys.stderr)
+        return 1
+    try:
+        with open(args.output, "x", encoding="utf-8") as out:
+            json.dump(result, out, indent=2)
+            out.write("\n")
+    except OSError as error:
+        parser.error(f"cannot save case ({error.strerror})")
+    print(f"Removed {removed} size requests. Verified {result['protocol_error']['interface']} "
+          f"error {result['protocol_error']['code']} on {backend}.")
     return 0
 
 
@@ -1057,16 +1329,21 @@ def replay_command(argv):
 
 
 def main(argv):
+    if argv[:1] == ["diff"]:
+        return diff_command(argv[1:])
+    if argv[:1] == ["minimize"]:
+        return minimize_command(argv[1:])
     if argv[:1] == ["replay"]:
         return replay_command(argv[1:])
-    mode = argv.pop(0) if argv and argv[0] in ("doctor", "ci", "run", "report", "record") else "run"
+    mode = argv.pop(0) if argv and argv[0] in ("doctor", "ci", "run", "report", "record", "lab") else "run"
     parser = argparse.ArgumentParser(
         prog="wayprism" if mode == "run" else f"wayprism {mode}",
         description={"run": __doc__, "doctor": "Check advertised interfaces without opening a window.",
+                     "lab": "Check SHM callbacks across two private Sway outputs at 100% and 125%.",
                      "record": "Record one disposable client on a private display for WayPrism Replay.",
                      "report": "Write Markdown from saved JSON or run a disposable client on private displays.",
                      "ci": "Compare a disposable client on private displays. Add Sway with --backend all."}[mode],
-        epilog="Commands: run, doctor, ci, report, record, replay. Use --help after a command." if mode == "run" else None)
+        epilog="Commands: run, doctor, ci, report, record, replay, diff, minimize, lab. Use --help after a command." if mode == "run" else None)
     parser.add_argument("--version", action="version", version=f"WayPrism {VERSION}")
     matrix = mode in ("ci", "report")
     if mode == "record":
@@ -1084,15 +1361,18 @@ def main(argv):
     if mode != "doctor":
         parser.add_argument("--sandbox", action="store_true",
                             help="require Bubblewrap isolation for the client on private displays")
-    choice = parser.add_mutually_exclusive_group()
-    choice.add_argument("--backend", choices=(*BACKENDS, "all") if matrix else BACKENDS,
-                        help="select one, or all including Sway (default Cage and Weston)" if matrix
-                        else "start a private compositor (default Cage)" if mode == "record"
-                        else "start a private compositor (default selected session)")
-    if not matrix:
-        choice.add_argument("--headless", action="store_const", dest="backend", const="cage",
-                            help="shorthand for --backend cage")
-    parser.add_argument("--weston-size", type=resolution, metavar="WIDTHxHEIGHT", help="Weston output (default 1280x720)")
+    if mode == "lab":
+        parser.set_defaults(backend="sway", weston_size=None)
+    else:
+        choice = parser.add_mutually_exclusive_group()
+        choice.add_argument("--backend", choices=(*BACKENDS, "all") if matrix else BACKENDS,
+                            help="select one, or all including Sway (default Cage and Weston)" if matrix
+                            else "start a private compositor (default Cage)" if mode == "record"
+                            else "start a private compositor (default selected session)")
+        if not matrix:
+            choice.add_argument("--headless", action="store_const", dest="backend", const="cage",
+                                help="shorthand for --backend cage")
+        parser.add_argument("--weston-size", type=resolution, metavar="WIDTHxHEIGHT", help="Weston output (default 1280x720)")
     if mode == "doctor":
         parser.add_argument("--require", action="append", type=requirement, default=[],
                             metavar="INTERFACE[:VERSION]", help="require a global and minimum version (repeatable)")

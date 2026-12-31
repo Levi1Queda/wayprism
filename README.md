@@ -1,6 +1,6 @@
 ![WayPrism — Find out why a Wayland window failed to open](assets/wayprism.png)
 
-**0.1.0-beta.4** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
+**0.1.0-beta.5** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
 
 WayPrism follows an app's first Wayland window from configuration to the
 first frame callback. Run an existing executable, compare it on Cage, Weston
@@ -86,6 +86,15 @@ The first run reproduces the rejection on Weston. The second gives the
 window one extra pixel. [Record your own case](docs/en/REPLAY.md) or
 [compare three compositors](docs/evidence/replay-qt5ct.md). Replay rebuilds
 the first XDG/SHM commit with blank pixels.
+
+## Investigate a regression
+
+- Use the [offline editor](tools/replay.html) to vary the height of a recorded case.
+- `./wayprism diff before.json after.json` finds the first change.
+- `./wayprism minimize case.json -o reduced.json` removes redundant size requests.
+- `./wayprism lab --sandbox -- ./my-app` tests a 100% to 125% output change in Sway.
+
+[Commands and limits](docs/en/LAB.md) · [Recorded tests](docs/evidence/lab.jsonl)
 
 ## WayPrism Report
 

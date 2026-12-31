@@ -1,6 +1,6 @@
 ![WayPrism](assets/wayprism.png)
 
-[English](README.md) · **Português** · 0.1.0-beta.4
+[English](README.md) · **Português** · 0.1.0-beta.5
 
 Descubra onde um aplicativo Wayland parou de abrir a primeira janela.
 O WayPrism acompanha as mensagens entre um processo novo e o compositor.
@@ -65,6 +65,15 @@ O Weston rejeita a janela e aceita o mesmo pedido com um pixel a mais
 de altura disponível. O Replay reconstrói o primeiro commit XDG/SHM com
 pixels zerados. [Grave seu caso](docs/REPLAY.md) ou [compare os três
 compositores](docs/evidence/replay-qt5ct.md).
+
+## Compare, reduza e teste a troca de monitor
+
+- [Editor offline](tools/replay.html) — abra no navegador e ajuste a altura.
+- `./wayprism diff antes.json depois.json` mostra a primeira diferença.
+- `./wayprism minimize caso.json -o minimo.json` testa pedidos de tamanho dispensáveis.
+- `./wayprism lab --sandbox -- ./meu-app` testa a mudança de 100% para 125% no Sway.
+
+[Exemplos e limites](docs/LAB.md) · [Resultados](docs/evidence/lab.jsonl)
 
 ## WayPrism Report
 

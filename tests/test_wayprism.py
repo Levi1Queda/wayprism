@@ -58,6 +58,30 @@ class Registry(unittest.TestCase):
         window.event(1, 1, struct.pack("=I", 6))
         self.assertTrue(window.closed)
 
+    def test_lab_ignores_stale_and_unscaled_buffers(self):
+        w = API["OutputLab"]("/unused")
+        w.samples.append({"output": "HEADLESS-1"})
+        w.output = "HEADLESS-2"
+        for cb, scale, width in ((6, 120, 1280), (7, 150, 1280), (8, 150, 1600)):
+            w.outstanding[cb] = (scale, (width, 900), (1280, 720))
+            w.event(cb, 0, b"")
+            w.advance()
+            self.assertEqual(w.done, cb == 8)
+        self.assertEqual(w.samples[1]["callback"], 8)
+        self.assertEqual(w.result["unconfirmed_frames"], 1)
+
+    def test_lab_waits_for_second_output(self):
+        w = API["OutputLab"]("/unused")
+        w.samples.append({"output": "HEADLESS-1"})
+        w.output = "HEADLESS-1"
+        w.outstanding[9] = (150, (1600, 900), (1280, 720))
+        w.event(9, 0, b"")
+        w.advance()
+        self.assertFalse(w.done)
+        w.output = "HEADLESS-2"
+        w.advance()
+        self.assertTrue(w.done)
+
 
 class Integration(unittest.TestCase):
     @classmethod
@@ -290,6 +314,51 @@ sys.exit(10 + visible + 2*reachable + 4*inherited + 8*cwd + 16*shared_net + 32*s
                 case.unlink()
             else:
                 self.assertFalse(case.exists())
+
+    def test_lab_report_without_sway(self):
+        row = self.probe_json("lab", "--", self.app, "valid", PATH="", code=2)
+        self.assertEqual(row["status"], "runner_error")
+        self.assertIn("runner_error", self.report("--from", "-", saved=json.dumps(row)))
+
+    def test_diff_ignores_local_ids(self):
+        original = ROOT / "tests/fixtures/qt5ct-625.json"
+        before = json.loads(original.read_text())
+        after = self.work / "renumbered.json"
+        for event in before["trace"]:
+            for field in ("surface", "xdg_surface", "callback", "buffer", "serial"):
+                if field in event:
+                    event[field] += 123
+        before["protocol_error"]["id"] += 10
+        after.write_text(json.dumps(before))
+        args = [sys.executable, "-I", self.probe, "diff", original, after, "--json"]
+        self.assertFalse(json.loads(subprocess.check_output(args))["different"])
+        before["trace"][4]["height"] += 1
+        after.write_text(json.dumps(before))
+        result = subprocess.run(args, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["first_change"]["step"], 5)
+
+    def test_minimize_preserves_error_and_finding(self):
+        original = ROOT / "tests/fixtures/qt5ct-625.json"
+        target = self.work / "min.json"
+        args = [sys.executable, "-I", self.probe, "minimize", original, "-o", target]
+        subprocess.run(args, capture_output=True, check=True, timeout=20)
+        data = json.loads(target.read_text())
+        self.assertTrue(data["replay"]["matched"])
+        self.assertEqual(data["finding"], "geometry_exceeds_fullscreen")
+        self.assertEqual(data["protocol_error"]["code"], 4)
+        self.assertNotIn("set_min_size", [event["stage"] for event in data["trace"]])
+        self.assertTrue(self.replay_json(target, "--expect-match")["matched"])
+        self.assertEqual(subprocess.run(args, capture_output=True).returncode, 2)
+
+    @unittest.skipUnless(os.getenv("WAYPRISM_TEST_LAB") == "1", "opt-in Sway output lab with foot")
+    def test_lab_foot(self):
+        row = self.probe_json("lab", "--sandbox", "--", "/usr/bin/foot", "-c", "/dev/null",
+                              "-S", "-H", "/usr/bin/true")
+        self.assertEqual([s["output"] for s in row["samples"]], ["HEADLESS-1", "HEADLESS-2"])
+        self.assertEqual([s["scale_120"] for s in row["samples"]], [120, 150])
+        self.assertIn("output.disable", [e["stage"] for e in row["trace"]])
+        self.assertIn("150/120", self.report("--from", "-", saved=json.dumps(row)))
 
     def test_ci_profiles(self):
         script = """

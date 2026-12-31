@@ -39,3 +39,6 @@ also exercises installed applications and intentionally includes negative cases.
    the pull request. Keep raw logs and personal paths out of commits.
 
 Retain [LICENSE](LICENSE), [NOTICE](NOTICE) and applicable attribution.
+
+Set `WAYPRISM_TEST_LAB=1` to include the live two-output regression with
+private Sway, swaymsg, Bubblewrap and /usr/bin/foot. It never needs your desktop.

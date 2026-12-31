@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>WayPrism · Editor de Replay</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--fg:#edf2ff;--mint:#58f4cf;--soft:#afbdd9;--line:#313b54;--card:#111a2d}
+body{background:#0a0e1b;color:var(--fg);font:16px/1.55 system-ui,sans-serif;margin:0}
+main{max-width:970px;width:91%;margin:auto;padding:30px 0}
+header,.line,.controls,.result{display:flex;align-items:center;gap:12px}
+header,.line,.result{justify-content:space-between}
+header{padding-bottom:22px;border-bottom:1px solid var(--line)}
+strong{font-size:23px;letter-spacing:-1px}
+svg{vertical-align:middle;width:44px;margin-right:8px}
+small,.caption{font:14px/1.5 monospace;color:var(--soft)}
+h1{font-size:clamp(34px,6vw,56px);letter-spacing:-.05em;line-height:1.05;margin:38px 0 14px}
+p{color:var(--soft);margin:8px 0 24px;max-width:66ch}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.grid{display:grid;grid-template-columns:1.1fr 1fr}
+section{padding:26px}
+h2{margin:0 0 14px;font-size:20px;letter-spacing:-.5px}
+button,.file,input{font:inherit;border:1px solid #46516b;background:#1b2640;border-radius:9px;color:var(--fg);padding:9px 14px;cursor:pointer;font-weight:600}
+button:hover,.file:hover{filter:brightness(1.23)}
+:focus-visible,.file:focus-within{outline:3px solid #938aff}
+.file{position:relative}input[type=file]{position:absolute;inset:0;width:100%;height:100%;padding:0;opacity:0}
+input[type=number]{font:700 24px monospace;min-width:0;width:120px;text-align:center;background:#090f1d;cursor:text}
+.controls button{font-size:23px;min-width:48px}
+input[type=range]{width:100%;margin:20px 0;accent-color:var(--mint);padding:0}
+#diagram{display:grid;place-items:center;position:relative;background-color:#101627;background-image:radial-gradient(#2d3650 1px,transparent 1px);background-size:16px 16px;min-height:290px}
+#screen{width:72%;max-width:275px;height:176px;border:2px solid #998bff;background:#1c2040;border-radius:6px;display:grid;place-items:center;position:relative;transition:height .16s}
+#window{width:90%;border:1px solid currentColor;height:178px;position:absolute;top:0;background:#111a2de8;display:grid;place-content:center;text-align:center;border-radius:6px;transition:height .16s}
+#window:before{content:'• • •';position:absolute;top:0;left:10px}
+#window b{font:700 24px monospace}
+#screenlabel{position:absolute;bottom:13px;color:#b6afff}
+.result{border-top:1px solid var(--line);padding:16px 26px;flex-wrap:wrap}
+#status{font-weight:650}
+aside{margin-top:28px}
+code{display:block;background:#141e32;border-radius:12px;padding:18px;margin:12px 0;color:var(--mint);overflow-wrap:anywhere}
+.primary{color:#0c1623;background:var(--mint);border:0}
+#alert{color:#ffab90}
+button:disabled{opacity:.5}
+@media(max-width:710px){main{padding:16px 0}header{flex-wrap:wrap;padding-bottom:14px}strong{font-size:19px}svg{width:33px}.file{font-size:14px;padding:7px 9px}h1{margin-top:24px}.grid{grid-template-columns:1fr}section{padding:16px}#diagram{min-height:236px}.result{padding:12px 16px}.line{flex-wrap:wrap}input[type=range]{margin-bottom:6px}small,.caption{font-size:12px}.controls{gap:8px}code{font-size:14px}}
+</style>
+<main>
+<header><strong><svg viewBox="0 0 180 152" aria-hidden="true"><path fill="#58f4cf" d="M0 28h43l36 104H36Z"/><path fill="#25bdcb" d="m36 132 30-91h43l-30 91Z"/><path fill="#69dfef" d="m66 41 27 91h43l-27-91Z"/><path fill="#9482ff" d="m93 132 44-120h43l-44 120Z"/></svg>WayPrism <small>/ Replay</small></strong>
+<label class="file">Abrir JSON<input type="file" accept=".json,application/json" id="file"></label></header>
+<h1>Quanto espaço falta?</h1>
+<p>Ajuste a altura da tela virtual e copie o comando para testar no Weston. A gravação original fica intacta.</p>
+<div id="alert" role="alert"></div>
+<div class="panel">
+<div class="grid">
+<div id="diagram"><div id="screen"><div id="window"><small>Janela solicitada</small><b id="geometry"></b></div></div><small id="screenlabel"></small></div>
+<section><div class="caption" id="case"></div><h2>Altura da tela</h2>
+<div class="controls"><button id="minus" aria-label="Diminuir">−</button><input id="height" aria-label="Altura" type="number" min="1" max="4096" value="625"><button id="plus" aria-label="Aumentar">+</button><small>px</small></div>
+<input type="range" id="range" aria-label="Ajuste fino" min="1" max="4096">
+<div class="line"><button id="restore">Original</button><button id="fit">Altura exata</button></div>
+</section>
+</div>
+<div class="result"><span id="status" aria-live="polite"></span><small>Estimativa · desenho ilustrativo</small></div>
+</div>
+<aside>
+<div class="line"><h2>Comando de reprodução</h2><button class="primary" id="copy">Copiar comando</button></div>
+<code id="cmd"></code>
+<div class="line"><button id="save">Baixar case.json</button><small id="feedback" role="status"></small></div>
+<p>Salve o arquivo na pasta do WayPrism e rode o comando nessa pasta. Só o terminal confirma o resultado. Esta página funciona offline e não executa o app.</p>
+</aside>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+let source, width, initial, w, h;
+const demo={"format":1,"backend":"weston","wayprism":"0.1.0-beta.4","python":"3.15.3","timeout":5,"mode":"record","sandbox":"active","profile":"temporary","output":"800x625","trace":[{"stage":"registry"},{"stage":"toplevel","xdg_surface":13,"surface":7},{"stage":"set_min_size","width":466,"height":626},{"stage":"commit.empty"},{"stage":"configure","serial":1,"width":800,"height":625,"fullscreen":true},{"stage":"set_window_geometry","width":800,"height":626},{"stage":"ack_configure","serial":1},{"stage":"frame.request","callback":17},{"stage":"attach","buffer":16},{"stage":"commit.buffer","buffer":16}],"globals":{"wl_compositor":5,"wl_shm":2,"xdg_wm_base":5},"shm":{"width":800,"height":626},"finding":"geometry_exceeds_fullscreen","hint":"Window geometry 800x626 exceeds the fullscreen limit 800x625. Check minimum size.","protocol_error":{"interface":"xdg_wm_base","id":12,"code":4,"name":"invalid_surface_state"},"app_exit":1,"status":"protocol_error","ok":false,"last_stage":"commit.buffer"};
+function loadCase(row,label){
+ const match=/^([1-9]\d{0,3})x([1-9]\d{0,3})$/.exec(row.output);
+ if(typeof row.output!=='string'||!match||row.format!==1||row.backend!=='weston'||!Array.isArray(row.trace)||row.trace.length>256||!row.trace.some(e=>e.stage==='commit.buffer'))throw Error();
+ const geom=row.trace.filter(e=>e.stage==='set_window_geometry').pop();
+ const dims=[Number(match[1]),Number(match[2]),geom.width,geom.height];
+ if(!dims.every(n=>Number.isInteger(n)&&n>=1&&n<=4096))throw Error();
+ [width,initial,w,h]=dims;
+ source=row;
+ el('case').textContent=label+' · Weston';
+ el('range').min=Math.max(1,Math.min(initial,h)-180);
+ el('range').max=Math.min(4096,Math.max(initial,h)+180);
+ el('geometry').textContent=w+' × '+h;
+ adjust(initial);
+}
+function adjust(n){
+ el('feedback').textContent='';
+ if(!Number.isInteger(n)||n<1||n>4096){
+  el('copy').disabled=true;el('cmd').textContent='';el('status').textContent='Use um inteiro entre 1 e 4096.';return;
+ }
+ el('copy').disabled=false;
+ el('height').value=n;
+ const range=el('range');range.min=Math.min(Number(range.min),n);range.max=Math.max(Number(range.max),n);range.value=n;
+ el('cmd').textContent='./wayprism replay case.json --backend weston --weston-size '+width+'x'+n;
+ const over=w>width||h>n, color=over?'#ff987d':'#58f4cf';
+ el('window').style.color=el('status').style.color=color;
+ const factor=170/Math.max(h,n);
+ el('window').style.height=Math.max(80,Math.round(h*factor))+'px';
+ el('screen').style.height=Math.max(80,Math.round(n*factor))+'px';
+ el('window').style.width=Math.max(45,Math.min(112,92*w/width))+'%';
+ el('screenlabel').textContent='Tela '+width+' × '+n;
+ el('status').textContent=w>width?'A largura excede o limite em '+(w-width)+' px.':h>n?(h-n===1?'Falta 1 px de altura.':'Faltam '+(h-n)+' px de altura.'):h===n?'A janela cabe na altura exata.':'Sobram '+(n-h)+' px de altura.';
+}
+el('height').oninput=e=>adjust(e.target.valueAsNumber);
+el('range').oninput=e=>adjust(e.target.valueAsNumber);
+el('minus').onclick=()=>adjust(Math.max(1,Number(el('height').value)-1));
+el('plus').onclick=()=>adjust(Math.min(4096,Number(el('height').value)+1));
+el('restore').onclick=()=>adjust(initial);
+el('fit').onclick=()=>adjust(h);
+el('file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ try{
+  if(file.size>1048576)throw Error();
+  loadCase(JSON.parse(await file.text()),'Caso local');
+  el('alert').textContent='';
+ }catch{el('alert').textContent='Abra uma gravação individual do Weston com geometria explícita. O caso anterior foi mantido.'}
+};
+el('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(el('cmd').textContent);el('feedback').textContent='Comando copiado.'}
+ catch{window.getSelection().selectAllChildren(el('cmd'));el('feedback').textContent='Copie o texto selecionado.'}
+};
+el('save').onclick=()=>{
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(source,null,2)],{type:'application/json'}));
+ a.download='case.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+loadCase(demo,'qt5ct 1.9');
+</script>
+</html>
