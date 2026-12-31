@@ -20,7 +20,7 @@ import tempfile
 import time
 
 
-VERSION = "0.1.0-beta.3"
+VERSION = "0.1.0-beta.4"
 BACKENDS = ("cage", "weston", "sway")
 
 
@@ -247,7 +247,7 @@ IMPACT = {
 }
 
 
-def read_registry(server, timeout):
+def registry_snapshot(server, timeout):
     """Read globals through a sync barrier without binding any input device."""
     # wl_display.get_registry(new id 2), wl_display.sync(new id 3)
     deadline = time.monotonic() + timeout
@@ -282,8 +282,12 @@ def read_registry(server, timeout):
         if not chunk:
             raise ConnectionError("Display disconnected before registry sync")
         stream.feed(chunk)
+    return globals_by_id
+
+
+def read_registry(server, timeout):
     versions = {}
-    for name, version in globals_by_id.values():
+    for name, version in registry_snapshot(server, timeout).values():
         versions[name] = max(version, versions.get(name, 0))
     return versions
 
@@ -516,10 +520,245 @@ def observe(server, env, command, timeout, sandbox=False):
     return result
 
 
+def read_json(source):
+    if source == "-":
+        raw = sys.stdin.buffer.read(1048577)
+    else:
+        with open(source, "rb") as stream:
+            raw = stream.read(1048577)
+    validate(len(raw) <= 1048576)
+    return json.loads(raw)
+
+
+class ReplayError(ValueError):
+    """A recognized recording that cannot be replayed."""
+
+
+def replay_source(data, source):
+    """Select a single first-window result. Never load commands from a capture."""
+    validate(type(data["format"]) is int and data["format"] == 1)
+    runs = data.get("runs", [data])
+    validate(isinstance(runs, list) and 1 <= len(runs) <= len(BACKENDS))
+    if source:
+        runs = [r for r in runs if r["backend"] == source]
+    if len(runs) != 1:
+        raise ReplayError("Select exactly one captured backend with --source.")
+    row = runs[0]
+    validate(type(row["format"]) is int and row["format"] == 1 and row["backend"] in (*BACKENDS, "session"))
+    if row["status"] not in ("complete", "protocol_error") or "shm" not in row:
+        raise ReplayError("Replay needs a first SHM commit and a callback or a server protocol error.")
+    validate(type(row["ok"]) is bool and row["ok"] == (row["status"] == "complete"))
+    if row["backend"] == "weston":
+        resolution(row["output"])
+    validate(("protocol_error" in row) == (row["status"] == "protocol_error"))
+    if row["status"] == "protocol_error":
+        error = row["protocol_error"]
+        if (error["interface"], number(error["code"])) not in (("xdg_surface", 3), ("xdg_wm_base", 4)):
+            raise ReplayError("Replay supports xdg_surface error 3 and xdg_wm_base error 4.")
+    if row.get("finding") not in (None, "missing_ack_configure", "geometry_exceeds_fullscreen"):
+        raise ReplayError("Unsupported finding for first-window replay.")
+    return row
+
+
+def replay_steps(row):
+    """Compile a bounded list of semantic operations, independent of recorded IDs."""
+    def dimensions(item, minimum=1):
+        w, h = number(item["width"]), number(item["height"])
+        validate(minimum <= w <= 4096 and minimum <= h <= 4096)
+        return w, h
+
+    size = dimensions(row["shm"])
+    trace = row["trace"]
+    validate(isinstance(trace, list) and 1 <= len(trace) <= 256)
+    validate(trace[0]["stage"] == "registry" and trace[-1]["stage"] == row["last_stage"])
+    # A toolkit may replace its provisional role before attaching any content.
+    # Only rebuild the final role, including its own configure and ACK.
+    start = max(i for i, e in enumerate(trace) if e["stage"] == "toplevel")
+    validate(all(e["stage"] in STAGES and e["stage"] not in ("commit.buffer", "frame.done")
+                 for e in trace[:start]))
+    if start > 1:
+        validate(any(e["stage"] == "toplevel.destroy" for e in trace[:start]))
+    last_attach = max(i for i, e in enumerate(trace) if e["stage"] == "attach")
+    steps = []
+    serial = attached = None
+    empty = acknowledged = committed = done = False
+    callbacks = set()
+    for i, e in enumerate(trace[start+1:], start+1):
+        stage = e["stage"]
+        if stage == "frame.done":
+            validate(committed and number(e["callback"]) in callbacks)
+            callbacks.remove(e["callback"])
+            done = True
+            continue
+        validate(not committed)
+        args = ()
+        if stage == "commit.empty":
+            validate(not empty and not attached)
+            empty = True
+        elif stage == "configure":
+            validate(empty and serial is None)
+            serial = number(e["serial"])
+            validate(serial >= 0)
+        elif stage == "ack_configure":
+            validate(serial is not None and not acknowledged and number(e["serial"]) == serial)
+            acknowledged = True
+        elif stage == "set_min_size":
+            args = dimensions(e, 0)
+        elif stage == "set_window_geometry":
+            args = dimensions(e)
+        elif stage == "frame.request":
+            cb = number(e["callback"])
+            validate(empty and cb > 0 and cb not in callbacks)
+            callbacks.add(cb)
+        elif stage == "attach":
+            attached = number(e["buffer"])
+            validate(empty and attached >= 0)
+            # SHM metadata describes the last attachment only.
+            if not attached or i != last_attach:
+                continue
+            args = size
+        elif stage == "commit.buffer":
+            validate(serial is not None and attached and number(e["buffer"]) == attached and callbacks)
+            committed = True
+        else:
+            raise ValueError("Unsupported event in first-window trace.")
+        steps.append((stage, args))
+    validate(committed and done == row["ok"])
+    if row["ok"]:
+        validate(acknowledged and not row.get("finding"))
+    else:
+        validate(acknowledged == (row["protocol_error"]["code"] == 4))
+        if not acknowledged:
+            validate(row["protocol_error"]["id"] == trace[start]["xdg_surface"])
+    return steps
+
+
+class ReplayClient:
+    """A small XDG client. Only locally chosen opcodes and IDs go on the wire."""
+
+    def __init__(self, server, timeout):
+        self.server = server
+        self.deadline = time.monotonic() + timeout
+        self.window = FirstWindow()
+        self.stream = Stream(self.event)
+        self.next_id = 10
+
+    def remaining(self):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        return remaining
+
+    def send(self, obj, op, *values, fd=None):
+        payload = b"".join(v if isinstance(v, bytes) else struct.pack("=I", v) for v in values)
+        packet = struct.pack("=II", obj, ((8 + len(payload)) << 16) | op) + payload
+        self.server.settimeout(self.remaining())
+        sent = socket.send_fds(self.server, [packet], [fd]) if fd is not None else 0
+        if fd is not None and sent == 0:
+            raise ConnectionError
+        self.server.sendall(packet[sent:])
+        self.window.request(obj, op, payload)
+
+    def event(self, obj, op, data):
+        if obj == 6 and op == 0:  # xdg_wm_base.ping
+            self.send(6, 3, word(data))
+        else:
+            self.window.event(obj, op, data)
+
+    def wait(self, configured=False):
+        w = self.window
+        while not (w.done or w.closed or "protocol_error" in w.result):
+            if configured and w.serials:
+                break
+            self.server.settimeout(self.remaining())
+            chunk = self.server.recv(65536)
+            if not chunk:
+                raise ConnectionError
+            self.stream.feed(chunk)
+
+    def attach(self, width, height):
+        pool, buffer = self.next_id, self.next_id + 1
+        self.next_id += 2
+        length = width * height * 4
+        fd = os.memfd_create("wayprism-replay", os.MFD_CLOEXEC)
+        try:
+            os.ftruncate(fd, length)
+            self.send(5, 0, pool, length, fd=fd)  # wl_shm.create_pool
+        finally:
+            os.close(fd)
+        self.send(pool, 0, buffer, 0, width, height, width * 4, 1)  # XRGB8888
+        self.send(pool, 1)
+        self.send(7, 1, buffer, 0, 0)
+        self.send(7, 2, 0, 0, width, height)
+
+    def play(self, steps):
+        w = self.window
+        # registry_snapshot uses IDs 2 (registry) and 3 (sync callback).
+        globals_by_id = registry_snapshot(self.server, self.remaining())
+        w.objects[2] = "wl_registry"
+        w.record("registry")
+        for obj, name in enumerate(("wl_compositor", "wl_shm", "xdg_wm_base"), 4):
+            binding = next((key for key, (n, v) in globals_by_id.items() if n == name and v >= 1), None)
+            if binding is None:
+                raise ValueError(f"Replay requires {name} v1")
+            raw = name.encode("ascii") + b"\0"
+            self.send(2, 0, binding, len(raw), raw.ljust((len(raw)+3) & ~3, b"\0"), 1, obj)
+        self.send(4, 0, 7)     # create_surface
+        self.send(6, 2, 8, 7)  # get_xdg_surface
+        self.send(8, 1, 9)     # get_toplevel
+        for stage, values in steps:
+            if stage == "configure":
+                self.wait(configured=True)
+                if not w.serials:
+                    break
+            elif stage == "ack_configure":
+                self.send(8, 4, next(reversed(w.serials)))
+            elif stage == "set_min_size":
+                self.send(9, 8, *values)
+            elif stage == "set_window_geometry":
+                self.send(8, 3, 0, 0, *values)
+            elif stage == "frame.request":
+                self.send(7, 3, self.next_id)
+                self.next_id += 1
+            elif stage == "attach":
+                self.attach(*values)
+            elif stage in ("commit.empty", "commit.buffer"):
+                self.send(7, 6)
+        self.wait()
+        if "protocol_error" in w.result:
+            return "protocol_error"
+        if w.done:
+            return "invalid_sequence" if "finding" in w.result else "complete"
+        return "window_closed"
+
+
+def replay(server, args):
+    client = ReplayClient(server, args.timeout)
+    w = client.window
+    try:
+        status = client.play(args.steps)
+    except (TimeoutError, socket.timeout):
+        status = "timeout"
+    except ConnectionError:
+        status = "disconnect"
+    recorded = args.capture
+    expected = recorded["status"]
+    matched = status == expected and w.result.get("finding") == recorded.get("finding")
+    comparison = {"source": recorded["backend"], "expected": expected}
+    if expected == "protocol_error":
+        err = recorded["protocol_error"]
+        comparison["expected_error"] = {k: err[k] for k in ("interface", "code")}
+        actual = w.result.get("protocol_error", {})
+        matched = matched and all(actual.get(k) == err[k] for k in ("interface", "code"))
+    comparison["matched"] = matched
+    return dict(w.result, status=status, ok=status == "complete", replay=comparison,
+                last_stage=w.trace[-1]["stage"] if w.trace else None)
+
+
 def check(args, backend):
     row = {"format": 1, "backend": backend, "wayprism": VERSION,
            "python": ".".join(map(str, sys.version_info[:3])), "timeout": args.timeout, "mode": args.mode}
-    fresh = args.sandbox or (args.mode in ("ci", "report") and not args.inherit_profile)
+    fresh = args.sandbox or args.mode in ("replay", "record") or (args.mode in ("ci", "report") and not args.inherit_profile)
     if args.sandbox:
         row["sandbox"] = "not_started"
     if args.mode != "doctor":
@@ -529,7 +768,9 @@ def check(args, backend):
     try:
         with display(backend, args.weston_size, fresh) as env, socket.socket(socket.AF_UNIX) as server:
             connect(server, env, args.timeout)
-            if args.mode == "doctor":
+            if args.mode == "replay":
+                row.update(replay(server, args))
+            elif args.mode == "doctor":
                 row.update(doctor(read_registry(server, args.timeout), args.require))
             else:
                 row.update(observe(server, env, args.client, args.timeout, args.sandbox))
@@ -713,8 +954,18 @@ def markdown(data, app):
         if "sandbox" in row:
             validate(row["sandbox"] in ("active", "not_started"))
             lines += [f"Client sandbox `{row['sandbox']}`", ""]
-        if backend != "session" and row.get("mode") != "doctor":
-            cmd = "wayprism ci" if "runs" in data or row.get("mode") in ("ci", "report") else "wayprism run"
+        if row.get("mode") == "replay":
+            if "replay" in row:
+                info = row["replay"]
+                validate(type(info["matched"]) is bool and info["source"] in (*BACKENDS, "session"))
+                verdict = "matched" if info["matched"] else "changed"
+                lines += [f"Synthetic XDG/SHM replay · {verdict} versus {info['source']}", ""]
+            cmd = f"wayprism replay case.json --backend {backend}"
+            if size:
+                cmd += f" --weston-size {size}"
+            lines += ["Reproduction template", "", f"`{cmd}`", ""]
+        elif backend != "session" and row.get("mode") != "doctor":
+            cmd = "wayprism ci" if "runs" in data or row.get("mode") in ("ci", "report", "record") else "wayprism run"
             cmd += f" --backend {backend}"
             if "sandbox" in row:
                 cmd += " --sandbox"
@@ -739,12 +990,7 @@ def markdown(data, app):
 def write_report(args, data):
     try:
         if args.source:
-            raw = sys.stdin.buffer.read(1048577) if args.source == "-" else None
-            if raw is None:
-                with open(args.source, "rb") as stream:
-                    raw = stream.read(1048577)
-            validate(len(raw) <= 1048576)
-            data = json.loads(raw)
+            data = read_json(args.source)
         content = markdown(data, args.app)
         if args.output:
             with open(args.output, "x", encoding="utf-8") as out:
@@ -760,16 +1006,71 @@ def write_report(args, data):
     return 0
 
 
+def replay_command(argv):
+    parser = argparse.ArgumentParser(prog="wayprism replay",
+        description="Rebuild an XDG/SHM first commit on a private compositor without the source app.")
+    parser.add_argument("file", help="format 1 JSON recording or - for stdin")
+    parser.add_argument("--source", choices=(*BACKENDS, "session"), help="select a row from CI JSON")
+    parser.add_argument("--backend", choices=(*BACKENDS, "all"), help="target (default recorded backend, Cage for session)")
+    parser.add_argument("--weston-size", type=resolution, metavar="WIDTHxHEIGHT")
+    parser.add_argument("--timeout", type=float, default=5)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--expect-match", action="store_true",
+                        help="exit zero if every outcome matches, even for a reproduced error")
+    args = parser.parse_args(argv)
+    args.mode = "replay"
+    args.sandbox = False
+    if not 0 < args.timeout <= 60:
+        parser.error("timeout must be greater than 0 and at most 60 seconds")
+    try:
+        data = read_json(args.file)
+        args.capture = replay_source(data, args.source)
+        args.steps = replay_steps(args.capture)
+    except ReplayError as error:
+        parser.error(str(error))
+    except OSError as error:
+        parser.error(f"cannot read recording ({error.strerror})")
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError, IndexError, argparse.ArgumentTypeError):
+        parser.error("invalid or unsupported first-window recording (format 1 JSON, up to 1 MiB)")
+    original = args.capture["backend"]
+    target = args.backend or ("cage" if original == "session" else original)
+    targets = BACKENDS if target == "all" else (target,)
+    if args.weston_size and "weston" not in targets:
+        parser.error("--weston-size requires Weston")
+    if not args.weston_size:
+        args.weston_size = resolution(args.capture["output"]) if original == "weston" else (1280, 720)
+    rows = [check(args, backend) for backend in targets]
+    ok = all(row["ok"] for row in rows)
+    matched = all(row.get("replay", {}).get("matched", False) for row in rows)
+    if args.json:
+        print(json.dumps(dict(format=1, mode="replay", ok=ok, matched=matched, runs=rows)))
+    else:
+        for row in rows:
+            show(row, compact=len(rows) > 1)
+            if "replay" in row:
+                info = row["replay"]
+                label = "MATCH" if info["matched"] else "CHANGED"
+                print(f"  {label}  recorded on {original}  {info['expected']}")
+    if any(row["status"] == "runner_error" for row in rows):
+        return 2
+    return int(not (matched if args.expect_match else ok))
+
+
 def main(argv):
-    mode = argv.pop(0) if argv and argv[0] in ("doctor", "ci", "run", "report") else "run"
+    if argv[:1] == ["replay"]:
+        return replay_command(argv[1:])
+    mode = argv.pop(0) if argv and argv[0] in ("doctor", "ci", "run", "report", "record") else "run"
     parser = argparse.ArgumentParser(
         prog="wayprism" if mode == "run" else f"wayprism {mode}",
         description={"run": __doc__, "doctor": "Check advertised interfaces without opening a window.",
+                     "record": "Record one disposable client on a private display for WayPrism Replay.",
                      "report": "Write Markdown from saved JSON or run a disposable client on private displays.",
                      "ci": "Compare a disposable client on private displays. Add Sway with --backend all."}[mode],
-        epilog="See also 'wayprism doctor --help', 'wayprism ci --help' and 'wayprism report --help'." if mode == "run" else None)
+        epilog="Commands: run, doctor, ci, report, record, replay. Use --help after a command." if mode == "run" else None)
     parser.add_argument("--version", action="version", version=f"WayPrism {VERSION}")
     matrix = mode in ("ci", "report")
+    if mode == "record":
+        parser.add_argument("-o", "--output", required=True, help="create a new recording file")
     if mode == "report":
         parser.add_argument("--from", dest="source", metavar="FILE", help="read one JSON report, or - for stdin")
         parser.add_argument("-o", "--output", help="create a new Markdown file (default stdout)")
@@ -786,6 +1087,7 @@ def main(argv):
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--backend", choices=(*BACKENDS, "all") if matrix else BACKENDS,
                         help="select one, or all including Sway (default Cage and Weston)" if matrix
+                        else "start a private compositor (default Cage)" if mode == "record"
                         else "start a private compositor (default selected session)")
     if not matrix:
         choice.add_argument("--headless", action="store_const", dest="backend", const="cage",
@@ -798,6 +1100,10 @@ def main(argv):
         parser.add_argument("client", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...] (stopped after the probe)")
     args = parser.parse_args(argv)
     args.mode = mode
+    if mode == "record":
+        args.backend = args.backend or "cage"
+        if os.path.lexists(args.output):
+            parser.error("output already exists")
     if mode == "report":
         if args.app is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}", args.app):
             parser.error("expected a short public app label")
@@ -823,6 +1129,23 @@ def main(argv):
         parser.error("--weston-size requires the Weston backend")
     args.weston_size = args.weston_size or (1280, 720)
     rows = [check(args, backend) for backend in backends]
+    if mode == "record":
+        if rows[0]["status"] == "runner_error":
+            print(rows[0]["message"], file=sys.stderr)
+            return 2
+        try:
+            replay_steps(replay_source(rows[0], None))
+            with open(args.output, "x", encoding="utf-8") as output:
+                json.dump(rows[0], output, indent=2)
+                output.write("\n")
+        except (ValueError, TypeError, KeyError, IndexError):
+            print(f"Cannot record {rows[0]['status']}: expected a supported XDG/SHM first commit.", file=sys.stderr)
+            return 2
+        except OSError as error:
+            print(f"Cannot save recording ({error.strerror}).", file=sys.stderr)
+            return 2
+        if not args.json:
+            print(f"Saved {args.output}")
     ok = all(row["ok"] for row in rows)
     data = dict(format=1, ok=ok, runs=rows) if matrix else rows[0]
     if mode == "report":

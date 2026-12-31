@@ -1,6 +1,6 @@
 ![WayPrism — Find out why a Wayland window failed to open](assets/wayprism.png)
 
-**0.1.0-beta.3** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
+**0.1.0-beta.4** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
 
 WayPrism follows an app's first Wayland window from configuration to the
 first frame callback. Run an existing executable, compare it on Cage, Weston
@@ -74,6 +74,18 @@ The optional [Bubblewrap mode](SECURITY.md) hides the caller's home and project,
 uses a clean environment and isolates the client's network. If setup fails,
 the command exits 2 without running the client outside the sandbox. The proxy
 and compositor remain on the host. See [a real comparison](docs/evidence/qt5ct-sandbox.md).
+
+## Replay without the app
+
+```sh
+./wayprism replay tests/fixtures/qt5ct-625.json --expect-match
+./wayprism replay tests/fixtures/qt5ct-625.json --weston-size 800x626
+```
+
+The first run reproduces the rejection on Weston. The second gives the
+window one extra pixel. [Record your own case](docs/en/REPLAY.md) or
+[compare three compositors](docs/evidence/replay-qt5ct.md). Replay rebuilds
+the first XDG/SHM commit with blank pixels.
 
 ## WayPrism Report
 

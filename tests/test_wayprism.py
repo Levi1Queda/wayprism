@@ -183,6 +183,114 @@ sys.exit(10 + visible + 2*reachable + 4*inherited + 8*cwd + 16*shared_net + 32*s
             self.assertEqual(row["status"], expected)
             self.assertEqual(row["sandbox"], "active")
 
+    def replay_json(self, case, *options, code=0, stdin=None):
+        proc = subprocess.run([sys.executable, "-I", self.probe, "replay", case, "--json", *options],
+                              input=stdin, text=True, capture_output=True, cwd=self.work, timeout=25,
+                              env=dict(os.environ, WAYLAND_DISPLAY="absent", WAYLAND_SOCKET="0",
+                                       WAYLAND_DEBUG="1", TMPDIR=str(self.work)))
+        self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
+        self.assertFalse(list(self.work.glob("wayprism-*")))
+        return json.loads(proc.stdout)
+
+    def test_replay_portable_without_original_client(self):
+        app = shutil.copy(self.app, self.work / "throwaway")
+        case = self.work / "portable.json"
+        original = self.probe_json("record", "-o", case, "--", app, "valid")
+        Path(app).unlink()
+        self.assertEqual(json.loads(case.read_text()), original)
+        self.assertNotIn(str(self.work), case.read_text())
+        self.assertNotIn("private test title", case.read_text())
+        self.assertEqual(original["backend"], "cage")
+        replay = self.replay_json(case, "--backend", "weston")
+        self.assertTrue(replay["matched"] and replay["ok"])
+        self.assertEqual(replay["runs"][0]["last_stage"], "frame.done")
+        self.assertEqual(replay["runs"][0]["shm"], original["shm"])
+
+    def test_replay_real_capture_without_qt(self):
+        case = ROOT / "tests/fixtures/qt5ct-625.json"
+        original = self.replay_json(case, "--expect-match")
+        self.assertEqual(original["runs"][0]["finding"], "geometry_exceeds_fullscreen")
+        fixed = self.replay_json(case, "--weston-size", "800x626")
+        self.assertTrue(fixed["ok"])
+        self.assertFalse(fixed["matched"])
+        if shutil.which("sway"):
+            rows = self.replay_json(case, "--backend", "all", code=1)["runs"]
+            self.assertEqual([r["backend"] for r in rows], ["cage", "weston", "sway"])
+            self.assertTrue(rows[1]["replay"]["matched"])
+
+    def test_replay_missing_ack(self):
+        case = self.work / "missing-ack.json"
+        row = self.probe_json("record", "--backend", "weston", "-o", case,
+                              "--", self.app, "omit-ack", code=1)
+        result = self.replay_json(case, code=1)
+        self.assertTrue(result["matched"])
+        self.assertFalse(result["ok"])
+        actual = result["runs"][0]
+        self.assertEqual(actual["protocol_error"]["code"], 3)
+        self.assertEqual(actual["finding"], "missing_ack_configure")
+        self.assertEqual(actual["last_stage"], "commit.buffer")
+        self.assertNotIn("ack_configure", [e["stage"] for e in actual["trace"]])
+        self.assertTrue(self.replay_json(case, "--expect-match")["matched"])
+        self.assertEqual(json.loads(case.read_text()), row)
+
+    def test_replay_rebinds_serial_and_ignores_commands(self):
+        row = self.probe_json("run", "--backend", "weston", "--", self.app, "valid")
+        for e in row["trace"]:
+            if "serial" in e:
+                e["serial"] = 4000000000
+        marker = self.work / "unexpected"
+        row["command"] = ["/usr/bin/touch", str(marker)]
+        replay = self.replay_json("-", stdin=json.dumps(row))
+        self.assertFalse(marker.exists())
+        events = {e["stage"]: e for e in replay["runs"][0]["trace"]}
+        self.assertNotEqual(events["configure"]["serial"], 4000000000)
+        self.assertEqual(events["ack_configure"]["serial"], events["configure"]["serial"])
+
+    def test_replay_ci_selection_and_changed_outcome(self):
+        data = self.probe_json("ci", "--weston-size", "640x360", "--", self.app, "oversize", code=1)
+        text = json.dumps(data)
+        same = self.replay_json("-", "--source", "weston", "--expect-match", stdin=text)
+        self.assertTrue(same["matched"])
+        self.assertEqual(same["runs"][0]["protocol_error"]["code"], 4)
+        self.assertEqual(same["runs"][0]["output"], "640x360")
+        changed = self.replay_json("-", "--source", "weston", "--weston-size", "640x720",
+                                   "--expect-match", stdin=text, code=1)
+        self.assertTrue(changed["ok"])
+        self.assertFalse(changed["matched"])
+        md = self.report("--from", "-", saved=json.dumps(changed))
+        self.assertIn("changed versus weston", md)
+        self.assertIn("wayprism replay", md)
+        self.assertNotIn("./my-app", md)
+
+    def test_replay_rejects_bad_input_before_launch(self):
+        row = self.probe_json("run", "--headless", "--", self.app, "valid")
+        bad_ack = json.loads(json.dumps(row))
+        next(e for e in bad_ack["trace"] if e["stage"] == "ack_configure")["serial"] += 1
+        cases = [bad_ack, dict(row, format=2), dict(row, shm={"width": 100000, "height": 10}),
+                 dict(row, trace=row["trace"] + [{"stage": "shell"}]), dict(row, trace=[]),
+                 dict(row, status="crash"), dict(format=1, runs=[row, row])]
+        for bad in cases:
+            proc = subprocess.run([sys.executable, "-I", self.probe, "replay", "-"],
+                                  input=json.dumps(bad), text=True, capture_output=True,
+                                  env={"PATH": ""}, cwd=self.work, timeout=3)
+            self.assertEqual(proc.returncode, 2)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertEqual(proc.stdout, "")
+
+    def test_record_refuses_to_overwrite_or_save_incomplete_trace(self):
+        case = self.work / "protected.json"
+        for existing in [True, False]:
+            if existing:
+                case.write_text("preserve")
+            proc = subprocess.run([sys.executable, "-I", self.probe, "record", "-o", case,
+                                   "--", "/usr/bin/true"], text=True, capture_output=True, timeout=8)
+            self.assertEqual(proc.returncode, 2)
+            if existing:
+                self.assertEqual(case.read_text(), "preserve")
+                case.unlink()
+            else:
+                self.assertFalse(case.exists())
+
     def test_ci_profiles(self):
         script = """
 import os

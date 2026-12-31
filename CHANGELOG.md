@@ -1,5 +1,14 @@
 # WayPrism release notes
 
+## 0.1.0-beta.4 · preview
+
+- Save a supported first-window trace with `record`. Rebuild its XDG/SHM
+  requests on private Cage, Weston or Sway with `replay`.
+- Compare recorded and observed outcomes with `--expect-match` and JSON.
+  Report now labels synthetic replays.
+- Include a portable [one-pixel case](docs/en/REPLAY.md) and an optional
+  survey of previously recorded app runs.
+
 ## 0.1.0-beta.3 · public beta
 
 - Add private Sway to run, Doctor, CI and Report. Select all three

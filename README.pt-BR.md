@@ -1,6 +1,6 @@
 ![WayPrism](assets/wayprism.png)
 
-[English](README.md) · **Português** · 0.1.0-beta.3
+[English](README.md) · **Português** · 0.1.0-beta.4
 
 Descubra onde um aplicativo Wayland parou de abrir a primeira janela.
 O WayPrism acompanha as mensagens entre um processo novo e o compositor.
@@ -53,6 +53,18 @@ Com `--sandbox`, o Bubblewrap oculta a pasta pessoal e o projeto, limpa o
 ambiente e separa a rede do cliente. Se o isolamento falhar, a execução
 termina com código 2. O proxy e o compositor continuam no host.
 [Limites e requisitos](docs/CI.md) · [Resultado real](docs/evidence/qt5ct-sandbox.md)
+
+## Replay sem o aplicativo original
+
+```sh
+./wayprism replay tests/fixtures/qt5ct-625.json --expect-match
+./wayprism replay tests/fixtures/qt5ct-625.json --weston-size 800x626
+```
+
+O Weston rejeita a janela e aceita o mesmo pedido com um pixel a mais
+de altura disponível. O Replay reconstrói o primeiro commit XDG/SHM com
+pixels zerados. [Grave seu caso](docs/REPLAY.md) ou [compare os três
+compositores](docs/evidence/replay-qt5ct.md).
 
 ## WayPrism Report
 

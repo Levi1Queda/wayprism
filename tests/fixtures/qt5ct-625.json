@@ -1,0 +1,78 @@
+{
+  "format": 1,
+  "backend": "weston",
+  "wayprism": "0.1.0-beta.4",
+  "python": "3.15.3",
+  "timeout": 5,
+  "mode": "record",
+  "sandbox": "active",
+  "profile": "temporary",
+  "output": "800x625",
+  "trace": [
+    {
+      "stage": "registry"
+    },
+    {
+      "stage": "toplevel",
+      "xdg_surface": 13,
+      "surface": 7
+    },
+    {
+      "stage": "set_min_size",
+      "width": 466,
+      "height": 626
+    },
+    {
+      "stage": "commit.empty"
+    },
+    {
+      "stage": "configure",
+      "serial": 1,
+      "width": 800,
+      "height": 625,
+      "fullscreen": true
+    },
+    {
+      "stage": "set_window_geometry",
+      "width": 800,
+      "height": 626
+    },
+    {
+      "stage": "ack_configure",
+      "serial": 1
+    },
+    {
+      "stage": "frame.request",
+      "callback": 17
+    },
+    {
+      "stage": "attach",
+      "buffer": 16
+    },
+    {
+      "stage": "commit.buffer",
+      "buffer": 16
+    }
+  ],
+  "globals": {
+    "wl_compositor": 5,
+    "wl_shm": 2,
+    "xdg_wm_base": 5
+  },
+  "shm": {
+    "width": 800,
+    "height": 626
+  },
+  "finding": "geometry_exceeds_fullscreen",
+  "hint": "Window geometry 800x626 exceeds the fullscreen limit 800x625. Check minimum size.",
+  "protocol_error": {
+    "interface": "xdg_wm_base",
+    "id": 12,
+    "code": 4,
+    "name": "invalid_surface_state"
+  },
+  "app_exit": 1,
+  "status": "protocol_error",
+  "ok": false,
+  "last_stage": "commit.buffer"
+}

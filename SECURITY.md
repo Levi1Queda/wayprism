@@ -40,6 +40,16 @@ a runner's security policy to make a test pass.
   are no dedicated CPU or memory quotas. Use an independent disposable
   runner for hostile code. These checks do not certify containment.
 
+## Replay recordings
+
+Record launches an app on a private display. Use `--sandbox` when appropriate.
+Replay runs a synthetic client inside WayPrism. It never launches the captured
+app or executes commands from JSON. Captured IDs, opcodes and file descriptors
+are never sent verbatim. The input limit is 1 MiB and 256 stages. Dimensions
+are bounded to 4096 per axis, with at most one 64 MiB synthetic SHM buffer.
+Only private compositors are targeted. They still process real protocol
+requests. Use a disposable runner for untrusted recordings.
+
 ## Reporting a concern
 
 Use GitHub's **Report a vulnerability** option under Security when available.
