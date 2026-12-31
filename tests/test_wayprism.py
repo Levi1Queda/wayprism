@@ -68,7 +68,7 @@ class Registry(unittest.TestCase):
             w.advance()
             self.assertEqual(w.done, cb == 8)
         self.assertEqual(w.samples[1]["callback"], 8)
-        self.assertEqual(w.result["unconfirmed_frames"], 1)
+        self.assertEqual(w.result["unconfirmed_frames"], 2)
 
     def test_lab_waits_for_second_output(self):
         w = API["OutputLab"]("/unused")
@@ -337,6 +337,21 @@ sys.exit(10 + visible + 2*reachable + 4*inherited + 8*cwd + 16*shared_net + 32*s
         result = subprocess.run(args, capture_output=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["first_change"]["step"], 5)
+
+    def test_diff_detects_wrong_output_at_same_scale(self):
+        data = {"format": 1, "mode": "lab", "backend": "sway", "ok": True,
+                "status": "complete", "last_stage": "output.frame",
+                "trace": [{"stage": "output.frame", "callback": 42}],
+                "samples": [{"scale_120": 150, "output": "HEADLESS-2",
+                             "buffer": [1600, 900], "viewport": [1280, 720]}]}
+        before, after = self.work / "lab-before.json", self.work / "lab-after.json"
+        before.write_text(json.dumps(data))
+        data["samples"][0]["output"] = "HEADLESS-1"
+        after.write_text(json.dumps(data))
+        proc = subprocess.run([sys.executable, "-I", self.probe, "diff", before, after, "--json"],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("samples", json.loads(proc.stdout)["fields"])
 
     def test_minimize_preserves_error_and_finding(self):
         original = ROOT / "tests/fixtures/qt5ct-625.json"

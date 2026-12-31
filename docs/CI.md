@@ -156,3 +156,11 @@ Trate campos extras como extensões. Evite depender de IDs ou seriais fixos.
 Um erro antes da conexão pode omitir toda a sequência. O utilitário opcional
 [tests/apps.py](../tests/apps.py) emite JSONL, um objeto por linha, com
 `app` e `attempt` adicionais.
+
+## Replay e Lab
+
+O [Replay](REPLAY.md) adiciona `matched` e a comparação `replay` por execução.
+O [Lab](LAB.md) inclui em `samples` o nome da saída virtual, a escala em
+unidades de 1/120, o tamanho SHM, o viewport e o callback. O contador
+`unconfirmed_frames` registra callbacks observados com escala anterior ou
+tamanho não confirmado. O Diff compara também os nomes das saídas.

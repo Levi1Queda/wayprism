@@ -235,15 +235,15 @@ class OutputLab(FirstWindow):
             self.scales[self.owners[obj]] = word(data)
         elif obj in self.outstanding and op == 0:
             scale, size, logical = self.outstanding.pop(obj)
-            if scale == (150 if self.samples else 120):
-                # A toolkit can briefly reuse its 1x buffer after the output changes.
-                # Wait for a commit at the requested density, allowing pixel rounding.
-                if not logical or any(abs(pixels * 120 - units * scale) > 120
-                                      for pixels, units in zip(size, logical)):
-                    self.result["unconfirmed_frames"] = self.result.get("unconfirmed_frames", 0) + 1
-                    return
-                self.sample = dict(scale_120=scale, callback=obj, buffer=list(size),
-                                   viewport=list(logical))
+            # Count both stale density and stale buffer size during the transition.
+            expected = 150 if self.samples else 120
+            if scale != expected or not logical or any(
+                    abs(pixels * 120 - units * expected) > 120
+                    for pixels, units in zip(size, logical)):
+                self.result["unconfirmed_frames"] = self.result.get("unconfirmed_frames", 0) + 1
+                return
+            self.sample = dict(scale_120=scale, callback=obj, buffer=list(size),
+                               viewport=list(logical))
 
     def advance(self):
         target = "HEADLESS-2" if self.samples else "HEADLESS-1"
@@ -631,6 +631,12 @@ def observe(server, env, command, timeout, sandbox=False, lab=False):
     if status == "client_error" and result["last_stage"] == "registry" and "wl_seat" not in result["globals"]:
         result["hint"] = IMPACT["wl_seat"]
     return result
+
+
+def save_recording(path, row):
+    with open(path, "x", encoding="utf-8") as output:
+        json.dump(row, output, indent=2)
+        output.write("\n")
 
 
 def read_json(source):
@@ -1160,6 +1166,13 @@ def diff_signature(row):
     return signature
 
 
+def diff_sample(sample):
+    output = sample["output"]
+    validate(output in ("HEADLESS-1", "HEADLESS-2"))
+    return (output, number(sample["scale_120"]), list(map(number, sample["buffer"])),
+            list(map(number, sample["viewport"])))
+
+
 def diff_command(argv):
     parser = argparse.ArgumentParser(prog="wayprism diff", description="Compare format 1 JSON runs offline.")
     parser.add_argument("before")
@@ -1196,8 +1209,7 @@ def diff_command(argv):
             if name == "app_exit" and None in pair:
                 continue
             if name == "samples":
-                pair = [[(number(e["scale_120"]), list(map(number, e["buffer"])),
-                          list(map(number, e["viewport"]))) for e in samples or []] for samples in pair]
+                pair = [[diff_sample(sample) for sample in samples or []] for samples in pair]
             if name == "protocol_error":
                 pair = [f"{e.get('interface')} error {e['code']}" if e else None for e in pair]
             if name == "shm":
@@ -1268,9 +1280,7 @@ def minimize_command(argv):
         print("Final verification changed. No file written.", file=sys.stderr)
         return 1
     try:
-        with open(args.output, "x", encoding="utf-8") as out:
-            json.dump(result, out, indent=2)
-            out.write("\n")
+        save_recording(args.output, result)
     except OSError as error:
         parser.error(f"cannot save case ({error.strerror})")
     print(f"Removed {removed} size requests. Verified {result['protocol_error']['interface']} "
@@ -1415,9 +1425,7 @@ def main(argv):
             return 2
         try:
             replay_steps(replay_source(rows[0], None))
-            with open(args.output, "x", encoding="utf-8") as output:
-                json.dump(rows[0], output, indent=2)
-                output.write("\n")
+            save_recording(args.output, rows[0])
         except (ValueError, TypeError, KeyError, IndexError):
             print(f"Cannot record {rows[0]['status']}: expected a supported XDG/SHM first commit.", file=sys.stderr)
             return 2

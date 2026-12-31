@@ -1,6 +1,6 @@
 # WayPrism release notes
 
-## 0.1.0-beta.5 · preview
+## 0.1.0-beta.5 · public beta
 
 - Compare traces offline, minimize size-related requests in a reproduced
   protocol rejection and edit the target height in a standalone HTML page.

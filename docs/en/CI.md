@@ -119,3 +119,11 @@ Treat unknown fields as extensions. IDs and serials vary across runs.
 The optional [app survey](../../tests/apps.py) writes JSON Lines instead,
 one individual report per line with `app` and `attempt`. The repository
 [workflow](../../.github/workflows/ci.yml) runs the deterministic tests.
+
+## Replay and Lab
+
+[Replay](REPLAY.md) adds `matched` and per-run `replay` comparisons.
+[Lab](LAB.md) returns `samples` with virtual output name, scale in units
+of 1/120, SHM size, viewport and callback. `unconfirmed_frames` counts
+observed callbacks with a stale scale or unconfirmed size. Diff compares
+output names as well as dimensions and scale.
