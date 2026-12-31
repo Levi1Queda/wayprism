@@ -164,3 +164,13 @@ O [Lab](LAB.md) inclui em `samples` o nome da saída virtual, a escala em
 unidades de 1/120, o tamanho SHM, o viewport e o callback. O contador
 `unconfirmed_frames` registra callbacks observados com escala anterior ou
 tamanho não confirmado. O Diff compara também os nomes das saídas.
+
+## Fit
+
+O [Fit](LAB.md) usa `mode: "fit"`. O plano inclui `original`, `geometry`,
+`suggested` e `increase` com `width` e `height`. No cálculo offline, `ok`
+indica que o plano foi calculado e `verified` é nulo. Com `--verify`,
+`runs` contém as reproduções original e ajustada, nessa ordem. Nesse modo
+`ok` e `verified` indicam se o par esperado foi confirmado. Uma verificação
+bem-sucedida tem `runs[0].ok` falso e `runs[1].ok` verdadeiro. O Report
+aceita o JSON dos dois modos.

@@ -2,14 +2,49 @@
 
 [Overview](../../README.md) · [Replay](REPLAY.md) · [Português](../LAB.md)
 
-## One pixel
+## Find the extra space
 
-Open the [offline editor](../../tools/replay.html) locally. The Portuguese
-interface opens the qt5ct example or an individual Weston recording with
-explicit window geometry. **Altura exata** sets the height to fit the window.
-Save the unchanged recording as `case.json` beside WayPrism and copy the
-generated command. Only the command changes the target height. The diagram
-estimates fit. It never executes the program.
+```sh
+casefile=tests/fixtures/qt5ct-625.json
+./wayprism fit "$casefile"
+./wayprism fit "$casefile" --verify --json > fit.json
+./wayprism report --from fit.json
+```
+
+The first command works offline. It adds one unit of height to the 800 × 625
+output for a window measuring 800 × 626. Fit compares the last explicit
+logical geometry of the final XDG role with the acknowledged fullscreen
+configure. It preserves spare space on each axis. SHM pixels can include
+scale or decoration effects and are excluded from the calculation.
+
+Supply a [replayable](REPLAY.md) recording or CI JSON with one Weston result
+up to 1 MiB. Use `-` for stdin. Fit requires a fullscreen geometry rejection
+with `xdg_wm_base` error 4 and a configure matching the output dimensions.
+
+Add `--verify` to run two private Weston displays. Verification requires
+the original rejection followed by a frame callback at the adjusted size,
+with the expected fullscreen configure and the same synthetic client requests.
+A real app may choose a different geometry in response to the new configure.
+Exit 0 means a successful estimate or, with `--verify`, a confirmed adjustment.
+Exit 1 means the expected pair was unconfirmed. Invalid input and runner
+errors such as missing Weston return 2.
+
+## Edit a case offline
+
+Open the [Portuguese editor](../../tools/replay.html) locally. Choose qt5ct,
+GNOME Calculator or System Monitor, or open a single recording or CI JSON
+with a fullscreen Weston window, explicit geometry and a matching ACK.
+Expand **Eventos da gravação** to inspect the original events. The illustration
+exaggerates small overruns to keep them visible.
+
+Adjust either axis or select **Ajustar para 800 × 626** in the initial
+example. Check **Comparar o original com o ajuste automático** for the
+paired verification command. Editing a dimension switches back to a single
+replay. Save `case.json` beside WayPrism and run the copied command there.
+The file preserves the original Weston row including extra fields. Review
+before sharing. The browser only estimates fit.
+
+## Diff
 
 ```sh
 casefile=tests/fixtures/qt5ct-625.json

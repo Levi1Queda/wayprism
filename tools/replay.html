@@ -3,119 +3,384 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>WayPrism · Editor de Replay</title>
+<title>WayPrism · Replay</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--fg:#edf2ff;--mint:#58f4cf;--soft:#afbdd9;--line:#313b54;--card:#111a2d}
-body{background:#0a0e1b;color:var(--fg);font:16px/1.55 system-ui,sans-serif;margin:0}
-main{max-width:970px;width:91%;margin:auto;padding:30px 0}
-header,.line,.controls,.result{display:flex;align-items:center;gap:12px}
-header,.line,.result{justify-content:space-between}
-header{padding-bottom:22px;border-bottom:1px solid var(--line)}
-strong{font-size:23px;letter-spacing:-1px}
-svg{vertical-align:middle;width:44px;margin-right:8px}
-small,.caption{font:14px/1.5 monospace;color:var(--soft)}
-h1{font-size:clamp(34px,6vw,56px);letter-spacing:-.05em;line-height:1.05;margin:38px 0 14px}
-p{color:var(--soft);margin:8px 0 24px;max-width:66ch}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
-.grid{display:grid;grid-template-columns:1.1fr 1fr}
-section{padding:26px}
-h2{margin:0 0 14px;font-size:20px;letter-spacing:-.5px}
-button,.file,input{font:inherit;border:1px solid #46516b;background:#1b2640;border-radius:9px;color:var(--fg);padding:9px 14px;cursor:pointer;font-weight:600}
-button:hover,.file:hover{filter:brightness(1.23)}
-:focus-visible,.file:focus-within{outline:3px solid #938aff}
-.file{position:relative}input[type=file]{position:absolute;inset:0;width:100%;height:100%;padding:0;opacity:0}
-input[type=number]{font:700 24px monospace;min-width:0;width:120px;text-align:center;background:#090f1d;cursor:text}
-.controls button{font-size:23px;min-width:48px}
-input[type=range]{width:100%;margin:20px 0;accent-color:var(--mint);padding:0}
-#diagram{display:grid;place-items:center;position:relative;background-color:#101627;background-image:radial-gradient(#2d3650 1px,transparent 1px);background-size:16px 16px;min-height:290px}
-#screen{width:72%;max-width:275px;height:176px;border:2px solid #998bff;background:#1c2040;border-radius:6px;display:grid;place-items:center;position:relative;transition:height .16s}
-#window{width:90%;border:1px solid currentColor;height:178px;position:absolute;top:0;background:#111a2de8;display:grid;place-content:center;text-align:center;border-radius:6px;transition:height .16s}
-#window:before{content:'• • •';position:absolute;top:0;left:10px}
-#window b{font:700 24px monospace}
-#screenlabel{position:absolute;bottom:13px;color:#b6afff}
-.result{border-top:1px solid var(--line);padding:16px 26px;flex-wrap:wrap}
-#status{font-weight:650}
-aside{margin-top:28px}
-code{display:block;background:#141e32;border-radius:12px;padding:18px;margin:12px 0;color:var(--mint);overflow-wrap:anywhere}
-.primary{color:#0c1623;background:var(--mint);border:0}
-#alert{color:#ffab90}
-button:disabled{opacity:.5}
-@media(max-width:710px){main{padding:16px 0}header{flex-wrap:wrap;padding-bottom:14px}strong{font-size:19px}svg{width:33px}.file{font-size:14px;padding:7px 9px}h1{margin-top:24px}.grid{grid-template-columns:1fr}section{padding:16px}#diagram{min-height:236px}.result{padding:12px 16px}.line{flex-wrap:wrap}input[type=range]{margin-bottom:6px}small,.caption{font-size:12px}.controls{gap:8px}code{font-size:14px}}
+:root{color-scheme:dark;--ink:#f3f5ff;--soft:#aab4cb;--line:#30374b;--panel:#151a29;--mint:#68f2d0;--purple:#afa6ff;--coral:#ff9b80;--mono:"Adwaita Mono","Liberation Mono",monospace}
+body{margin:0;background:#0b0e17;color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{width:min(1100px,92%);margin:auto;padding-bottom:42px}
+header,.row,.brand,.actions,.key,.stepper,.meta,.caption{display:flex;align-items:center;gap:12px}
+header,.row,.caption{justify-content:space-between}
+header{padding:22px 0;border-bottom:1px solid var(--line)}
+.brand{letter-spacing:-1.1px;font-size:24px;font-weight:750;gap:9px}
+.brand svg{width:40px;height:36px}
+.brand span{font-size:16px;letter-spacing:0;font-weight:500;margin-left:6px;padding-left:16px;border-left:1px solid #41475c}
+.brand span,.meta,small,.key,p,.caption{color:var(--soft)}
+.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+button,.file,input,select{font:inherit;color:inherit;border:1px solid #3c435a;background:#20263a;border-radius:9px;min-height:40px}
+button,.file,select{cursor:pointer;font-size:14px;display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:9px 15px;font-weight:600}
+button:hover,.file:hover,select:hover{filter:brightness(1.18);border-color:var(--purple)}
+:focus-visible,.file:focus-within{outline:3px solid var(--purple);outline-offset:3px}
+.file{position:relative}
+input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.offline{font-size:13px;display:flex;gap:8px;align-items:center;color:var(--soft);margin-right:10px}
+.offline:before{content:"";height:7px;width:7px;border-radius:50%;background:var(--mint);box-shadow:0 0 10px #68f2d054}
+.intro{display:flex;justify-content:space-between;align-items:end;gap:14px;margin:30px 0 24px}
+.meta{font:13px var(--mono);flex-wrap:wrap;gap:10px}
+.meta b{color:var(--purple);font-weight:600}
+.meta span:before{content:"/";margin-right:10px;color:#626c89}
+h1{font-size:clamp(32px,4vw,46px);line-height:1.13;letter-spacing:-.048em;margin:11px 0 0}
+h1 em{font-style:normal;color:var(--accent)}
+h2{font-size:19px;letter-spacing:-.5px;margin:0}
+#alert{color:var(--coral);margin:12px 0}
+.panel{border-radius:17px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+.grid{display:grid;grid-template-columns:1.5fr 1fr}
+#diagram{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;position:relative;background:radial-gradient(ellipse,#21274099,transparent 70%),radial-gradient(#333a52 1px,transparent 1px) 0 0/17px 17px,#101421}
+#preview{width:100%;max-width:600px;display:block}
+#preview text{font:15px var(--mono);fill:var(--purple)}
+#preview .measure{stroke:#9f98ef;stroke-width:1;fill:none}
+#preview .marker{fill:var(--accent)}
+#preview #size{font:bold 22px var(--mono);fill:#fff}
+#preview #label{font:14px system-ui;fill:#cbd3ed}
+.key{justify-content:center;font-size:13px;gap:18px;margin:0 0 18px}
+.key span{display:flex;gap:7px;align-items:center}
+.key span:before{content:"";width:11px;height:11px;border:1.5px solid var(--purple);border-radius:3px}
+.key span+span:before{background:repeating-linear-gradient(130deg,transparent 0 3px,var(--accent) 3px 5px);border-color:var(--accent)}
+.controls{padding:23px 28px 24px;border-left:1px solid var(--line);min-width:0}
+.plain{padding:4px 0;color:var(--soft);border:0;background:transparent;min-height:32px}
+.plain:hover{color:var(--ink)}
+.axis{margin-top:18px}
+.axis label{font-weight:600}
+.delta{font:13px var(--mono);color:var(--soft);margin-top:4px}
+.delta.short{color:var(--coral)}
+.stepper{gap:0;background:#0d1120;border:1px solid #3d445d;border-radius:9px;overflow:hidden}
+.stepper button,.stepper input{border:0;border-radius:0;background:transparent;text-align:center;font:600 21px var(--mono);padding:0}
+.stepper button{width:40px;background:#232a40;color:#d3d9ef}
+.stepper input{width:78px;appearance:textfield}
+input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appearance:none}
+.stepper :focus-visible{outline-offset:-3px}
+input[type=range]{width:100%;accent-color:var(--purple);height:20px;min-height:0;cursor:pointer;margin:12px 0 0;display:block;background:none}
+.primary{background:var(--mint);border:0;color:#0b2223;font-weight:700}
+#fit{width:100%;margin-top:19px;min-height:44px;font-size:15px}
+.presets{display:flex;gap:7px;flex-wrap:wrap;margin-top:18px}
+.presets button{flex:1;font:13px var(--mono);color:#cbd4ec;min-height:32px;padding:6px}
+button:disabled{opacity:.5;cursor:default}
+.caption{font-size:14px;padding:14px 24px;border-top:1px solid var(--line);background:#181e30;flex-wrap:wrap}
+.caption b{color:var(--ink);font-family:var(--mono);font-weight:500}
+aside{padding:21px 24px;margin-top:20px}
+code{font-family:var(--mono);overflow-wrap:anywhere}
+.terminal{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px 12px 18px;margin:15px 0 12px;border:1px solid var(--line);border-radius:10px;background:#0a0e19;color:var(--mint)}
+.terminal code:before{content:"$ ";color:#838ead;user-select:none}
+.terminal button{flex-shrink:0;color:var(--ink)}
+p{font-size:14px;margin:0}
+#feedback{color:var(--mint)}
+#compare{display:flex;align-items:center;gap:9px;margin-top:13px;font-size:14px;cursor:pointer}
+#compare[hidden]{display:none}
+#verify{width:17px;height:17px;min-height:0;margin:0;accent-color:var(--mint);cursor:pointer}
+#compare b{font:14px var(--mono);color:var(--mint)}
+#compare span{min-width:0}
+#legend.ok:before{background:var(--mint)}
+.caption b{margin-left:4px}
+#diagram.invalid #preview,#diagram.invalid .key{opacity:.2}
+#diagram.invalid:after{content:'Use dimensões válidas';position:absolute;font-weight:700;background:var(--panel);padding:12px;border-radius:8px}
+@media(max-width:550px){#preview text{font-size:18px}#preview #size{font-size:24px}#preview #label{font-size:17px}}
+details{margin:20px 0}
+summary{display:flex;align-items:center;gap:12px;cursor:pointer;padding:18px 24px;font-weight:650;list-style:none}
+summary:after{content:"+";margin-left:auto;font:22px var(--mono);color:var(--soft)}
+details[open] summary:after{content:"−"}
+summary small{font-weight:500;font-size:13px}
+#events{display:grid;grid-template-columns:auto 1fr auto;gap:0;padding:0 24px 18px;font:14px/1.6 var(--mono)}
+#events>*{border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}
+#events b{padding-right:16px;color:#97a3bc}
+#events span{text-align:right;color:var(--soft)}
+#events .focus{color:var(--purple)}
+#error{color:var(--coral);font:13px var(--mono)}
+#example{background:transparent;min-height:36px;color:var(--soft)}
+@media(max-width:880px){
+.grid{grid-template-columns:1.2fr 1fr}.controls{padding:20px}.stepper input{width:64px}.key{gap:10px;font-size:12px}.terminal{font-size:14px}.axis{margin-top:16px}
+}
+@media(max-width:720px){
+header{padding:14px 0}.brand{font-size:20px;gap:5px}.brand svg{width:32px}.brand span{padding-left:9px;font-size:14px}.file,button{padding:9px 11px;font-size:13px}
+.offline{display:none}.intro{margin:22px 0 16px;flex-wrap:wrap;align-items:start}.meta{font-size:12px}
+#example{min-height:30px;font-size:13px;padding:5px 10px}.grid{grid-template-columns:1fr}.controls{border-left:0;border-top:1px solid var(--line);padding:14px 18px 18px}
+#preview{max-height:275px}.key{margin-bottom:12px}.caption,aside,summary{padding:15px 16px}.caption{gap:6px;font-size:13px}.presets button{font-size:12px}
+.terminal{flex-wrap:wrap;padding:12px;gap:10px}.terminal button{width:100%}.axis{margin-top:12px}#fit{margin-top:14px}
+h2{font-size:17px}.terminal code{line-height:1.7}#events{padding:0 14px 14px;font-size:12px;grid-template-columns:auto minmax(0,1fr) minmax(0,35%)}#events b{padding-right:7px}
+aside .row,summary{flex-wrap:wrap;gap:8px}summary small{font-size:12px}#alert{font-size:14px}.actions{gap:6px}
+}
+@media(max-width:370px){.brand span{display:none}.key{gap:8px;font-size:11px}.controls{padding:12px}.stepper button{width:34px}}
 </style>
 <main>
-<header><strong><svg viewBox="0 0 180 152" aria-hidden="true"><path fill="#58f4cf" d="M0 28h43l36 104H36Z"/><path fill="#25bdcb" d="m36 132 30-91h43l-30 91Z"/><path fill="#69dfef" d="m66 41 27 91h43l-27-91Z"/><path fill="#9482ff" d="m93 132 44-120h43l-44 120Z"/></svg>WayPrism <small>/ Replay</small></strong>
-<label class="file">Abrir JSON<input type="file" accept=".json,application/json" id="file"></label></header>
-<h1>Quanto espaço falta?</h1>
-<p>Ajuste a altura da tela virtual e copie o comando para testar no Weston. A gravação original fica intacta.</p>
+<header>
+<div class="brand"><svg viewBox="0 0 180 152" aria-hidden="true"><path fill="#58f4cf" d="M0 28h43l36 104H36Z"/><path fill="#25bdcb" d="m36 132 30-91h43l-30 91Z"/><path fill="#69dfef" d="m66 41 27 91h43l-27-91Z"/><path fill="#9482ff" d="m93 132 44-120h43l-44 120Z"/></svg>WayPrism <span>Replay</span></div>
+<div class="actions"><span class="offline">Offline</span>
+<label class="file"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 19l3-8h16l-3 9H4Z"/></svg>Abrir JSON<input type="file" accept=".json,application/json" id="file"></label></div>
+</header>
 <div id="alert" role="alert"></div>
+<div class="intro">
+<div><div class="meta"><b id="case"></b><span>Weston</span><span id="original"></span></div>
+<h1 id="status" aria-live="polite"></h1></div>
+<select id="example" aria-label="Escolher gravação de exemplo"><option value="0">Exemplo · qt5ct</option><option value="1">Exemplo · Calculadora</option><option value="2">Exemplo · Monitor do sistema</option></select>
+</div>
 <div class="panel">
 <div class="grid">
-<div id="diagram"><div id="screen"><div id="window"><small>Janela solicitada</small><b id="geometry"></b></div></div><small id="screenlabel"></small></div>
-<section><div class="caption" id="case"></div><h2>Altura da tela</h2>
-<div class="controls"><button id="minus" aria-label="Diminuir">−</button><input id="height" aria-label="Altura" type="number" min="1" max="4096" value="625"><button id="plus" aria-label="Aumentar">+</button><small>px</small></div>
-<input type="range" id="range" aria-label="Ajuste fino" min="1" max="4096">
-<div class="line"><button id="restore">Original</button><button id="fit">Altura exata</button></div>
+<div id="diagram">
+<svg id="preview" role="img" viewBox="0 0 600 338" text-anchor="middle">
+<defs>
+ <linearGradient id="sky" x2=".95" y2=".6"><stop stop-color="#293669"/><stop offset=".64" stop-color="#343477"/><stop offset="1" stop-color="#7357c2"/></linearGradient>
+ <linearGradient id="ridge" x2=".15" y2="1"><stop stop-color="#9c86ff"/><stop offset="1" stop-color="#35318d"/></linearGradient>
+ <linearGradient id="slope" x2=".9" y2=".6"><stop stop-color="#51dccc"/><stop offset=".55" stop-color="#497bcd"/><stop offset="1" stop-color="#583aa5"/></linearGradient>
+ <pattern id="stripe" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#592e3b"/><path d="M-2 2L2 -2M0 8L8 0M6 10L10 6" stroke="#ff967c" stroke-width="3"/></pattern>
+ <clipPath id="clip"><rect id="bounds" rx="6"/></clipPath>
+</defs>
+<rect id="screen" fill="#a99dff14" stroke="#afa6ff" stroke-width="2" rx="7"/>
+<g clip-path="url(#clip)">
+ <svg id="wall" viewBox="0 0 400 240" preserveAspectRatio="none">
+  <rect width="400" height="240" fill="url(#sky)"/>
+  <circle cx="319" cy="89" r="38" fill="#c0a4ff" opacity=".45"/>
+  <path fill="url(#ridge)" d="M0 170 72 99 109 131 169 70 226 141 258 113 314 152 400 77V240H0Z"/>
+  <path fill="#312d74" d="M72 99 98 164 150 182 109 131ZM169 70 195 161 246 166ZM258 113 276 167 314 152Z"/>
+  <path fill="url(#slope)" d="M0 116 117 192 161 146 206 173 266 148 300 172 400 101V240H0Z"/>
+  <path fill="#16234e" opacity=".85" d="M0 156 106 205 146 182 191 204 272 176 318 191 400 143V240H0Z"/>
+  <path fill="#111b3f" d="M0 189 78 216 110 206 207 228 277 207 312 219 400 190V240H0Z"/>
+ </svg>
+ <rect id="bar" height="28" fill="#262e50"/>
+ <g id="lights" fill="#9ba6ca"><circle r="4"/><circle cx="14" r="4"/><circle cx="28" r="4"/></g>
+ <rect id="overX" fill="url(#stripe)"/><rect id="overY" fill="url(#stripe)"/>
+</g>
+<rect id="outline" fill="none" stroke="#bdbaff" stroke-width="1.4" rx="6"/>
+<path id="rulers" class="measure"/>
+<text id="sizeX"/><text id="sizeY"/>
+<g id="badge"><rect x="-92" y="-38" width="184" height="76" rx="11" fill="#0b1126" fill-opacity=".89" stroke="#c3bcff66"/>
+<text id="label" y="-10">Janela solicitada</text><text id="size" y="18"/></g>
+<text id="marker" class="marker" x="300" y="324"/>
+</svg>
+<div class="key"><span>Tela virtual</span><span id="legend">Excesso ampliado</span></div>
+</div>
+<section class="controls">
+<div class="row"><h2>Tela virtual</h2><button class="plain" id="restore"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7"/></svg>Original</button></div>
+<div class="axis">
+<div class="row"><div><label for="width">Largura</label><div class="delta" id="dx"></div></div>
+<div class="stepper"><button aria-label="Diminuir largura">−</button><input id="width" type="number" min="1" max="4096"><button aria-label="Aumentar largura">+</button></div></div>
+<input type="range" id="rangeX" aria-label="Ajustar largura">
+</div>
+<div class="axis">
+<div class="row"><div><label for="height">Altura</label><div class="delta" id="dy"></div></div>
+<div class="stepper"><button aria-label="Diminuir altura">−</button><input id="height" type="number" min="1" max="4096"><button aria-label="Aumentar altura">+</button></div></div>
+<input type="range" id="rangeY" aria-label="Ajustar altura">
+</div>
+<div class="presets"><button>640×360</button><button>800×480</button><button>1280×720</button></div>
+<button class="primary" id="fit"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z"/></svg><span></span></button>
 </section>
 </div>
-<div class="result"><span id="status" aria-live="polite"></span><small>Estimativa · desenho ilustrativo</small></div>
+<div class="caption"><span>Original <b id="from"></b> → Simulação <b id="to"></b></span><span>Estimativa de encaixe · desenho ilustrativo</span></div>
 </div>
-<aside>
-<div class="line"><h2>Comando de reprodução</h2><button class="primary" id="copy">Copiar comando</button></div>
-<code id="cmd"></code>
-<div class="line"><button id="save">Baixar case.json</button><small id="feedback" role="status"></small></div>
-<p>Salve o arquivo na pasta do WayPrism e rode o comando nessa pasta. Só o terminal confirma o resultado. Esta página funciona offline e não executa o app.</p>
+<aside class="panel">
+<div class="row"><h2>Reproduzir no Weston</h2><button id="save"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Baixar case.json</button></div>
+<label id="compare"><input type="checkbox" id="verify"><span>Comparar o original com o ajuste automático de <b id="proposal"></b></span></label>
+<div class="terminal"><code id="cmd"></code><button id="copy"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H3v13h2"/></svg>Copiar comando</button></div>
+<p>Salve a gravação original ao lado do WayPrism e rode o comando nessa pasta. O Replay usa pixels em branco. <span id="feedback" role="status"></span></p>
 </aside>
+<details class="panel">
+<summary>Eventos da gravação <small id="count"></small><span id="error"></span></summary>
+<div id="events"></div>
+</details>
+<p>Os arquivos ficam neste navegador. A página não executa o aplicativo nem inicia o compositor.</p>
 </main>
 <script>
+// Original qt5ct fixture and two recordings from docs/evidence/apps.jsonl.
+const examples=[
+{"format":1,"backend":"weston","wayprism":"0.1.0-beta.4","python":"3.15.3","timeout":5,"mode":"record","sandbox":"active","profile":"temporary","output":"800x625","trace":[{"stage":"registry"},{"stage":"toplevel","xdg_surface":13,"surface":7},{"stage":"set_min_size","width":466,"height":626},{"stage":"commit.empty"},{"stage":"configure","serial":1,"width":800,"height":625,"fullscreen":true},{"stage":"set_window_geometry","width":800,"height":626},{"stage":"ack_configure","serial":1},{"stage":"frame.request","callback":17},{"stage":"attach","buffer":16},{"stage":"commit.buffer","buffer":16}],"globals":{"wl_compositor":5,"wl_shm":2,"xdg_wm_base":5},"shm":{"width":800,"height":626},"finding":"geometry_exceeds_fullscreen","hint":"Window geometry 800x626 exceeds the fullscreen limit 800x625. Check minimum size.","protocol_error":{"interface":"xdg_wm_base","id":12,"code":4,"name":"invalid_surface_state"},"app_exit":1,"status":"protocol_error","ok":false,"last_stage":"commit.buffer"},
+{"app":"gnome-calculator","attempt":1,"format":1,"backend":"weston","output":"800x480","trace":[{"stage":"registry"},{"stage":"toplevel","xdg_surface":14,"surface":3},{"stage":"commit.empty"},{"stage":"configure","serial":1,"width":800,"height":480,"fullscreen":true},{"stage":"ack_configure","serial":1},{"stage":"set_min_size","width":360,"height":616},{"stage":"set_window_geometry","width":800,"height":616},{"stage":"attach","buffer":17},{"stage":"frame.request","callback":20},{"stage":"commit.buffer","buffer":17}],"globals":{"wl_compositor":5,"wl_shm":2,"xdg_wm_base":5},"shm":{"width":800,"height":616},"finding":"geometry_exceeds_fullscreen","hint":"Window geometry 800x616 exceeds the fullscreen limit 800x480. Check minimum size.","protocol_error":{"interface":"xdg_wm_base","id":12,"code":4,"name":"invalid_surface_state"},"app_exit":1,"status":"protocol_error","ok":false,"last_stage":"commit.buffer"},
+{"app":"gnome-system-monitor","attempt":1,"format":1,"backend":"weston","output":"640x360","trace":[{"stage":"registry"},{"stage":"toplevel","xdg_surface":14,"surface":3},{"stage":"commit.empty"},{"stage":"configure","serial":1,"width":640,"height":360,"fullscreen":true},{"stage":"ack_configure","serial":1},{"stage":"set_min_size","width":620,"height":480},{"stage":"set_window_geometry","width":640,"height":480},{"stage":"attach","buffer":17},{"stage":"frame.request","callback":20},{"stage":"commit.buffer","buffer":17}],"globals":{"wl_compositor":5,"wl_shm":2,"xdg_wm_base":5},"shm":{"width":640,"height":480},"finding":"geometry_exceeds_fullscreen","hint":"Window geometry 640x480 exceeds the fullscreen limit 640x360. Check minimum size.","protocol_error":{"interface":"xdg_wm_base","id":12,"code":4,"name":"invalid_surface_state"},"app_exit":1,"status":"protocol_error","ok":false,"last_stage":"commit.buffer"}
+];
 const el=id=>document.getElementById(id);
-let source, width, initial, w, h;
-const demo={"format":1,"backend":"weston","wayprism":"0.1.0-beta.4","python":"3.15.3","timeout":5,"mode":"record","sandbox":"active","profile":"temporary","output":"800x625","trace":[{"stage":"registry"},{"stage":"toplevel","xdg_surface":13,"surface":7},{"stage":"set_min_size","width":466,"height":626},{"stage":"commit.empty"},{"stage":"configure","serial":1,"width":800,"height":625,"fullscreen":true},{"stage":"set_window_geometry","width":800,"height":626},{"stage":"ack_configure","serial":1},{"stage":"frame.request","callback":17},{"stage":"attach","buffer":16},{"stage":"commit.buffer","buffer":16}],"globals":{"wl_compositor":5,"wl_shm":2,"xdg_wm_base":5},"shm":{"width":800,"height":626},"finding":"geometry_exceeds_fullscreen","hint":"Window geometry 800x626 exceeds the fullscreen limit 800x625. Check minimum size.","protocol_error":{"interface":"xdg_wm_base","id":12,"code":4,"name":"invalid_surface_state"},"app_exit":1,"status":"protocol_error","ok":false,"last_stage":"commit.buffer"};
-function loadCase(row,label){
- const match=/^([1-9]\d{0,3})x([1-9]\d{0,3})$/.exec(row.output);
- if(typeof row.output!=='string'||!match||row.format!==1||row.backend!=='weston'||!Array.isArray(row.trace)||row.trace.length>256||!row.trace.some(e=>e.stage==='commit.buffer'))throw Error();
- const geom=row.trace.filter(e=>e.stage==='set_window_geometry').pop();
- const dims=[Number(match[1]),Number(match[2]),geom.width,geom.height];
- if(!dims.every(n=>Number.isInteger(n)&&n>=1&&n<=4096))throw Error();
- [width,initial,w,h]=dims;
- source=row;
- el('case').textContent=label+' · Weston';
- el('range').min=Math.max(1,Math.min(initial,h)-180);
- el('range').max=Math.min(4096,Math.max(initial,h)+180);
- el('geometry').textContent=w+' × '+h;
- adjust(initial);
+const integer=n=>Number.isInteger(n)&&n>0&&n<=4096;
+const fmt=(w,h)=>w+' × '+h;
+const axes=[['width','rangeX','dx'],['height','rangeY','dy']];
+let source,original,geometry,suggested,local;
+function readCase(data){
+ const runs=data.runs===undefined?[data]:data.runs;
+ if(data.format!==1||!Array.isArray(runs)||runs.length>3)throw Error();
+ const matches=runs.filter(r=>r.backend==='weston');
+ if(matches.length!==1)throw Error();
+ const row=matches[0], trace=row.trace;
+ if(row.format!==1||typeof row.output!=='string'||!Array.isArray(trace)||trace.length>256||
+    trace[0]?.stage!=='registry'||trace.some(e=>typeof e.stage!=='string'||!/^([a-z_.]{1,32})$/.test(e.stage)))throw Error();
+ const size=/^([1-9]\d{0,3})x([1-9]\d{0,3})$/.exec(row.output)?.slice(1).map(Number);
+ const start=trace.map(e=>e.stage).lastIndexOf('toplevel');
+ const role=trace.slice(start+1), events=name=>role.filter(e=>e.stage===name);
+ const config=events('configure')[0], geom=events('set_window_geometry').pop();
+ const commit=role.findIndex(e=>e.stage==='commit.buffer');
+ const done=events('frame.done'), ack=events('ack_configure')[0];
+ const attach=events('attach').pop();
+ const supported=['commit.empty','configure','set_min_size','set_window_geometry','ack_configure',
+                  'attach','frame.request','commit.buffer','frame.done'];
+ if(!size||start<1||commit<0||events('commit.buffer').length!==1||events('configure').length!==1||
+    config.fullscreen!==true||config.width!==size[0]||config.height!==size[1]||
+    events('ack_configure').length!==1||events('ack_configure')[0].serial!==config.serial||
+    !Number.isInteger(config.serial)||!geom||role.indexOf(geom)>commit||
+    ![...size,geom.width,geom.height,row.shm.width,row.shm.height].every(integer)||
+    role.some(e=>!supported.includes(e.stage))||events('commit.empty').length!==1||
+    role.indexOf(events('commit.empty')[0])>=role.indexOf(config)||role.indexOf(ack)<=role.indexOf(config)||
+    !attach||!attach.buffer||attach.buffer!==role[commit].buffer||!events('frame.request').length||
+    role.slice(commit+1).some(e=>e.stage!=='frame.done')||role.slice(0,commit).some(e=>e.stage==='frame.done')||
+    done.some(e=>!events('frame.request').some(r=>r.callback===e.callback))||
+    row.last_stage!==trace[trace.length-1].stage||
+    !(row.ok===true&&row.status==='complete'&&done.length&&row.last_stage==='frame.done'||
+      row.ok===false&&row.status==='protocol_error'&&row.protocol_error?.interface==='xdg_wm_base'&&
+      row.protocol_error.code===4&&row.finding==='geometry_exceeds_fullscreen'&&!done.length&&row.last_stage==='commit.buffer'))throw Error();
+ return {row,size,windowSize:[geom.width,geom.height]};
 }
-function adjust(n){
- el('feedback').textContent='';
- if(!Number.isInteger(n)||n<1||n>4096){
-  el('copy').disabled=true;el('cmd').textContent='';el('status').textContent='Use um inteiro entre 1 e 4096.';return;
+function showTrace(){
+ const list=el('events');
+ list.replaceChildren();
+ const trace=source.trace, focus=trace.map(e=>e.stage).lastIndexOf('set_window_geometry');
+ el('count').textContent=trace.length+' etapas';
+ el('error').textContent=source.ok?'frame.done':'xdg_wm_base · erro 4';
+ el('error').style.color=source.ok?'var(--mint)':'var(--coral)';
+ trace.forEach((e,i)=>{
+  const fields=['serial','buffer','callback','surface'].filter(k=>Number.isInteger(e[k])).map(k=>k+' '+e[k]);
+  const value=Number.isInteger(e.width)&&Number.isInteger(e.height)?fmt(e.width,e.height):fields.join(' · ');
+  const cells=[document.createElement('b'),document.createElement('code'),document.createElement('span')];
+  [String(i+1).padStart(2,'0'),e.stage,value].forEach((text,j)=>{
+   cells[j].textContent=text;
+   if(i===focus||e.stage==='configure')cells[j].className='focus';
+  });
+  list.append(...cells);
+ });
+}
+function loadCase(parsed,label){
+ ({row:source,size:original,windowSize:geometry}=parsed);
+ el('alert').textContent='';
+ el('case').textContent=label;
+ suggested=geometry.map((n,i)=>Math.max(n,original[i]));
+ el('compare').hidden=source.ok||suggested.every((n,i)=>n===original[i]);
+ el('proposal').textContent=fmt(...suggested);
+ el('from').textContent=el('original').textContent=fmt(...original);
+ axes.forEach(([,slider],i)=>{
+  el(slider).min=Math.max(1,Math.min(original[i],geometry[i])-180);
+  el(slider).max=Math.min(4096,Math.max(original[i],geometry[i])+180);
+ });
+ showTrace();
+ setSize(original);
+}
+function draw(w,h){
+ const [gw,gh]=geometry;
+ const scale=Math.min(397/Math.max(w,gw),229/Math.max(h,gh));
+ // Exaggerate tiny overruns so that a single logical pixel remains visible.
+ function axis(screen,win,min){
+  const extent=Math.max(min,Math.max(screen,win)*scale);
+  const delta=Math.min(extent-35,Math.max(10,Math.abs(screen-win)*scale));
+  return [extent,extent-(screen<win?delta:0),extent-(screen>win?delta:0)];
  }
- el('copy').disabled=false;
- el('height').value=n;
- const range=el('range');range.min=Math.min(Number(range.min),n);range.max=Math.max(Number(range.max),n);range.value=n;
- el('cmd').textContent='./wayprism replay case.json --backend weston --weston-size '+width+'x'+n;
- const over=w>width||h>n, color=over?'#ff987d':'#58f4cf';
- el('window').style.color=el('status').style.color=color;
- const factor=170/Math.max(h,n);
- el('window').style.height=Math.max(80,Math.round(h*factor))+'px';
- el('screen').style.height=Math.max(80,Math.round(n*factor))+'px';
- el('window').style.width=Math.max(45,Math.min(112,92*w/width))+'%';
- el('screenlabel').textContent='Tela '+width+' × '+n;
- el('status').textContent=w>width?'A largura excede o limite em '+(w-width)+' px.':h>n?(h-n===1?'Falta 1 px de altura.':'Faltam '+(h-n)+' px de altura.'):h===n?'A janela cabe na altura exata.':'Sobram '+(n-h)+' px de altura.';
+ const [width,sw,ww]=axis(w,gw,235),[height,sh,wh]=axis(h,gh,140);
+ const x=300-width/2,y=176-height/2;
+ function attrs(id,props){
+  for(const [key,value] of Object.entries(props))el(id).setAttribute(key,value);
+ }
+ function box(id,width,height,left=x,top=y){attrs(id,{x:left,y:top,width,height});}
+ box('screen',sw,sh);
+ for(const id of ['bounds','wall','outline'])box(id,ww,wh);
+ box('bar',ww,28);
+ attrs('lights',{transform:'translate('+(x+16)+' '+(y+14)+')'});
+ box('overX',Math.max(0,ww-sw),wh,x+sw,y);
+ box('overY',ww,Math.max(0,wh-sh),x,y+sh);
+ attrs('rulers',{d:'M'+x+' '+(y-25)+'v14m0 -7h'+sw+'m0 -7v14M'+(x-12)+' '+y+'h-14m7 0v'+sh+'m7 0h-14'});
+ attrs('sizeX',{x:x+sw/2,y:y-28});
+ attrs('sizeY',{transform:'translate('+(x-30)+' '+(y+sh/2)+') rotate(-90)'});
+ el('sizeX').textContent=w+' px';
+ el('sizeY').textContent=h+' px';
+ attrs('badge',{transform:'translate(300 180)'});
+ el('size').textContent=fmt(gw,gh);
+ const over=w<gw||h<gh;
+ el('legend').classList.toggle('ok',!over);
+ el('legend').textContent=over?'Excesso em destaque':'Janela dentro da tela';
+ el('marker').textContent=over?[gw>w?'+'+(gw-w)+' px na largura':'',gh>h?'+'+(gh-h)+' px na altura':''].filter(Boolean).join('  ·  '):'Geometria compatível';
+ el('preview').setAttribute('aria-label','Tela '+fmt(w,h)+', janela '+fmt(gw,gh));
 }
-el('height').oninput=e=>adjust(e.target.valueAsNumber);
-el('range').oninput=e=>adjust(e.target.valueAsNumber);
-el('minus').onclick=()=>adjust(Math.max(1,Number(el('height').value)-1));
-el('plus').onclick=()=>adjust(Math.min(4096,Number(el('height').value)+1));
-el('restore').onclick=()=>adjust(initial);
-el('fit').onclick=()=>adjust(h);
+function setSize(size){
+ axes.forEach(([id],i)=>el(id).value=size[i]);
+ update();
+}
+function update(){
+ const size=axes.map(([id])=>el(id).valueAsNumber);
+ const valid=size.every(integer);
+ el('copy').disabled=!valid;
+ el('feedback').textContent='';
+ el('to').textContent=valid?fmt(...size):'—';
+ el('diagram').classList.toggle('invalid',!valid);
+ el('verify').checked=false;
+ el('cmd').textContent=valid?'./wayprism replay case.json --backend weston --weston-size '+size.join('x'):'';
+ const shortage=[];
+ axes.forEach(([,slider,delta],i)=>{
+  const n=size[i], gap=geometry[i]-n, range=el(slider);
+  el(delta).classList.toggle('short',gap>0);
+  el(delta).textContent=!integer(n)?'1 a 4096 px':gap===0?'Exata':Math.abs(gap)+' px '+(gap>0?'a menos':gap===-1?'livre':'livres');
+  if(!integer(n))return;
+  range.min=Math.min(Number(range.min),n);
+  range.max=Math.max(Number(range.max),n);
+  range.value=n;
+  if(gap>0)shortage.push([gap,i?'altura':'largura']);
+ });
+ const target=geometry.map((n,i)=>Math.max(n,integer(size[i])?size[i]:original[i]));
+ const fit=el('fit');
+ fit.querySelector('span').textContent=(shortage.length||!valid)?'Ajustar para '+fmt(...target):'Encaixe exato · '+fmt(...geometry);
+ fit.onclick=()=>setSize(shortage.length||!valid?target:geometry);
+ document.documentElement.style.setProperty('--accent',shortage.length?'var(--coral)':'var(--mint)');
+ const status=el('status'), accent=document.createElement('em');
+ if(!valid){status.textContent='Use de 1 a 4096 px.';return;}
+ if(shortage.length===1){
+  const [gap,axis]=shortage[0];
+  accent.textContent=gap+' px';
+  status.replaceChildren(gap===1?'Falta ':'Faltam ',accent,' de '+axis+'.');
+ }else if(shortage.length===2){
+  accent.textContent='dois eixos';
+  status.replaceChildren('Falta espaço nos ',accent,'.');
+ }else{
+  accent.textContent='cabe';
+  status.replaceChildren('A janela ',accent,' na tela.');
+ }
+ draw(...size);
+}
+axes.forEach(([id,slider],i)=>{
+ const input=el(id);
+ input.oninput=update;
+ el(slider).oninput=e=>{input.value=e.target.value;update();};
+ input.parentNode.querySelectorAll('button').forEach((button,j)=>{
+  button.onclick=()=>{
+   input.value=Math.min(4096,Math.max(1,(input.valueAsNumber||original[i])+(j?1:-1)));
+   update();
+  };
+ });
+});
+document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>setSize(b.textContent.split('×').map(Number)));
+el('restore').onclick=()=>setSize(original);
+el('verify').onchange=()=>{
+ if(!el('verify').checked){update();return;}
+ setSize(suggested);
+ el('verify').checked=true;
+ el('cmd').textContent='./wayprism fit case.json --verify';
+};
+const picker=el('example');
+picker.onchange=()=>picker.value==='local'?loadCase(local,'Caso local'):
+ loadCase(readCase(examples[picker.value]),['qt5ct 1.9','Calculadora','Monitor do sistema'][picker.value]);
+function importRecording(row){
+ local=readCase(row);
+ if(!picker.querySelector('[value=local]'))picker.add(new Option('Gravação local','local'));
+ picker.value='local';
+ picker.onchange();
+}
 el('file').onchange=async e=>{
- const file=e.target.files[0];if(!file)return;
+ const file=e.target.files[0];
+ if(!file)return;
+ e.target.value='';
  try{
   if(file.size>1048576)throw Error();
-  loadCase(JSON.parse(await file.text()),'Caso local');
-  el('alert').textContent='';
- }catch{el('alert').textContent='Abra uma gravação individual do Weston com geometria explícita. O caso anterior foi mantido.'}
+  importRecording(JSON.parse(await file.text()));
+ }catch{
+  el('alert').textContent='Use um JSON de até 1 MiB com uma gravação do Weston em tela cheia, geometria explícita e ACK válido. O caso anterior foi mantido.';
+ }
 };
 el('copy').onclick=async()=>{
  try{await navigator.clipboard.writeText(el('cmd').textContent);el('feedback').textContent='Comando copiado.'}
@@ -123,9 +388,9 @@ el('copy').onclick=async()=>{
 };
 el('save').onclick=()=>{
  const a=document.createElement('a');
- a.href=URL.createObjectURL(new Blob([JSON.stringify(source,null,2)],{type:'application/json'}));
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(source)],{type:'application/json'}));
  a.download='case.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
-loadCase(demo,'qt5ct 1.9');
+picker.onchange();
 </script>
 </html>

@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<title>WayPrism · Diagnóstico Wayland</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#080b14;--box:#101626;--rule:#283249;--ink:#f3f6ff;--soft:#aab8d3;--mint:#63f6d3;--lilac:#b2a4ff;--coral:#ffa18a;--mono:"Adwaita Mono",monospace}
+body{margin:0;font:16px/1.55 system-ui,sans-serif;color:var(--ink);background:radial-gradient(ellipse 64% 510px at 73% 235px,#181c3a,transparent),var(--bg)}
+main{width:min(1180px,92%);margin:auto}
+header,nav,.row,.brand,.actions,.stats,.controls,.filters,.cmd,.badge,.step,footer{display:flex;align-items:center;gap:14px}
+header,.row,footer{justify-content:space-between}
+header{border-bottom:1px solid var(--rule);padding:20px 0}
+.brand{gap:9px;letter-spacing:-1px;font-size:24px;font-weight:750}
+.brand svg{width:41px}
+nav{gap:26px}a,button,select,summary{font:600 14px/1.4 system-ui,sans-serif;color:inherit;cursor:pointer}
+a{text-decoration:none;color:var(--soft)}
+a:hover,.link:hover{color:var(--mint)}
+button,select,.btn{padding:10px 15px;border-radius:9px;border:1px solid #38435e;background:#1a2237;color:var(--ink)}
+button:hover,select:hover,.btn:hover{border-color:var(--lilac);filter:brightness(1.16)}
+:focus-visible{outline:3px solid var(--lilac);outline-offset:3px}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:var(--mint);color:#082622;border-color:transparent}
+.primary:hover{color:#051a17}
+.link{background:transparent;border:0;padding:5px;color:var(--mint)}
+.badge,small,.eyebrow,.chip,code,.step,.phase,pre{font:13px/1.5 var(--mono)}
+.badge{padding:4px 9px;color:var(--soft);font-size:12px;letter-spacing:0;background:#141b2d;border:1px solid var(--rule);border-radius:6px}
+.eyebrow{color:var(--mint);text-transform:uppercase;letter-spacing:.11em;font-weight:650;font-size:12px}
+small,.muted,p{color:var(--soft)}
+p{margin:8px 0 0}
+h1,h2,h3{letter-spacing:-.045em;line-height:1.09;margin:0}
+h1{font-size:clamp(43px,4.65vw,69px);margin:18px 0}
+h1 span{color:var(--mint)}
+h2{font-size:clamp(30px,3vw,41px)}
+h3{font-size:clamp(23px,2.2vw,30px)}
+.hero{display:grid;grid-template-columns:1fr 1.13fr;align-items:center;gap:26px;padding:52px 0 40px}
+.hero p{font-size:18px;max-width:46ch;line-height:1.6}
+.actions{margin-top:25px;flex-wrap:wrap}
+.actions>*{font-size:15px;padding:12px 18px}
+.diagram{background:radial-gradient(ellipse,#6f60fb12,transparent 80%),radial-gradient(#63759e45 1px,transparent 1px) 0 0/18px 18px;min-width:0;border:1px solid var(--rule);border-radius:18px;overflow:hidden}
+.diagram .row{padding:14px 20px;background:#0e1423bd;flex-wrap:wrap;gap:8px}
+.diagram select{min-width:154px;font:14px var(--mono);padding:6px 11px}
+.diagram svg{width:100%;display:block}
+.diagram p{max-width:none;margin:0;font-size:14px;padding:12px 19px 16px;min-height:70px;background:#0e1423bd}
+.diagram text{font:600 17px system-ui;fill:var(--ink)}
+.diagram .mono{font:14px var(--mono);fill:var(--soft)}
+.node{cursor:pointer}
+.node:hover rect,.node:focus-visible rect{stroke:var(--mint);stroke-width:2}
+.node:focus-visible{outline:none}
+.ray{stroke-dasharray:3 101;stroke-linecap:round;animation:signal 2.7s linear infinite;stroke:white;stroke-width:3}
+@keyframes signal{to{stroke-dashoffset:-208}}
+@media(prefers-reduced-motion:reduce){.ray{display:none}}
+.stats{border-block:1px solid var(--rule);padding:20px 0;gap:0}
+.stats div{flex:1;color:var(--soft);font-size:15px;display:flex;align-items:center;justify-content:center;gap:11px;border-left:1px solid var(--rule)}
+.stats div:first-child{border:0}
+.stats b{font-size:31px;letter-spacing:-.045em;line-height:1.25;color:var(--ink)}
+section{padding-top:54px;scroll-margin:15px}
+.controls{gap:8px}
+.controls button{font-size:18px;line-height:1;padding:11px 14px}
+.controls small{margin-right:9px}
+.workbench,.panel,details,dialog{border:1px solid var(--rule);border-radius:16px;overflow:hidden;background:var(--box)}
+.workbench{display:grid;grid-template-columns:280px 1fr;margin-top:24px}
+#commands{background:#0c111f;padding:12px;border-right:1px solid var(--rule);display:grid;gap:3px;align-content:start}
+#commands button{background:transparent;display:flex;gap:12px;align-items:center;border:1px solid transparent;padding:10px 12px;text-align:left;color:var(--soft);font-weight:500}
+#commands button:hover{background:#1a2237}
+#commands [aria-pressed=true]{background:#252748;color:#fff;border-color:#57538a}
+#commands code{font-size:14px;color:var(--lilac);min-width:73px;font-weight:600}
+#commands [aria-pressed=true] code{color:var(--mint)}
+#demo{min-width:0;padding:28px 32px;display:flex;flex-direction:column}
+#demo h3{margin-top:7px}
+#explain{max-width:82ch}
+#sample{margin:20px 0;display:grid;align-content:center;flex:1;gap:9px}
+#extra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
+#extra:empty{display:none}
+#extra button{font-size:13px;padding:7px 11px}
+.line,.phase,.step{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.line,.phase{border-radius:9px;padding:12px 16px;background:#0a101e;border:1px solid #242f46}
+.line code,.line span{overflow-wrap:anywhere}
+.line .tag{min-width:64px}
+.good{color:var(--mint)}
+.bad{color:var(--coral)}
+.lilac{color:var(--lilac)}
+.tag,.chip{font:600 13px var(--mono)}
+.chip{border:1px solid currentColor;padding:4px 8px;border-radius:6px}
+.pair,.tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{display:grid;gap:6px;align-content:center;justify-items:start;background:#0a101e;border:1px solid var(--rule);padding:16px;border-radius:10px}
+.tile b{font-size:23px;letter-spacing:-.035em}
+.tile code{overflow-wrap:anywhere;max-width:100%}
+.screen{width:68px;height:42px;border:2px solid var(--lilac);border-radius:5px;background:linear-gradient(138deg,#2d656d,#362f7d);position:relative;margin-bottom:4px}
+.screen:after{content:'';position:absolute;width:24px;height:2px;bottom:-7px;left:calc(50% - 12px);background:var(--lilac)}
+.tile+.tile .screen{width:85px;height:52px;border-color:var(--mint)}
+.steps{display:flex;flex-wrap:wrap;gap:8px}
+.steps code{padding:8px 12px;border:1px solid var(--rule);border-radius:7px;background:#0b1120}
+.cmd{background:#060b15;border:1px solid #344060;border-radius:10px;padding:10px 12px 10px 16px;justify-content:space-between}
+.cmd code{color:var(--mint);font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmd button{flex-shrink:0;font-size:13px}
+.note{font-size:13px;margin-top:12px}
+.panel{margin-top:20px}
+.filters{padding:16px;flex-wrap:wrap;gap:10px;border-bottom:1px solid var(--rule)}
+.filters select{min-width:0;font-weight:500}
+#total{margin-left:auto}
+.entry{display:grid;grid-template-columns:1.4fr .85fr 1.1fr 1fr .95fr 24px;gap:8px;align-items:center;width:100%;background:transparent;border:0;border-bottom:1px solid var(--rule);border-radius:0;text-align:left;padding:14px 20px;min-width:0}
+.entry:hover{background:#192137}
+.entry span,.entry code,.entry strong{overflow-wrap:anywhere}
+.entry strong{font-weight:600}.entry .mobileSuite{display:none}
+.entry span{font-weight:500;color:var(--soft)}
+.entry .tag{font-size:12px}
+.entry small{display:block;font-size:12px}
+.entry.head{color:var(--soft);font-size:13px;background:#0c1220}
+.pager{padding:12px 18px}
+.pager button{font-size:13px;padding:8px 12px}
+#limits{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:24px 0 50px}
+details{align-self:start;padding:16px 20px}
+summary{font-size:16px}
+details p{font-size:15px;margin-top:12px}
+footer{border-top:1px solid var(--rule);padding:24px 0 44px;flex-wrap:wrap}
+dialog{color:inherit;max-width:min(740px,96vw);width:100%;max-height:90dvh;overflow:auto;padding:0}
+dialog::backdrop{background:#02050bdc}
+dialog .row{position:sticky;top:0;background:#131b2d;padding:13px 20px;border-bottom:1px solid var(--rule);z-index:1}
+dialog .row strong{font-size:17px}
+dialog .row button{padding:7px 12px}
+#content{padding:20px}
+.step{border-bottom:1px solid var(--rule);padding:7px 0;justify-content:start}
+.step span:last-child{margin-left:auto;text-align:right;color:var(--soft);overflow-wrap:anywhere;min-width:0}
+#content pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+#content p{margin:10px 0 16px}
+#content .actions{margin:18px 0 0;gap:9px}
+#content .actions button{font-size:14px;padding:9px 13px}
+dialog.wide{max-width:1240px;width:97vw;overflow:hidden}
+.wide #content{padding:0}
+iframe{display:block;border:0;width:100%;height:calc(90dvh - 72px)}
+@media(max-width:990px){
+.hero{grid-template-columns:1fr 1fr;gap:18px}.hero p{font-size:16px}.actions{gap:8px}.actions>*{padding:10px 12px;font-size:14px}
+nav{gap:14px}.stats div{flex-direction:column;gap:3px}.workbench{grid-template-columns:230px 1fr}#commands{padding:8px}#commands button{padding:10px 7px;gap:6px;font-size:13px}#demo{padding:22px}.filters select{flex:1}
+}
+@media(max-width:780px){
+nav a{display:none}.hero{grid-template-columns:1fr;padding:35px 0 26px}.hero p{max-width:60ch}.diagram{max-width:550px;width:100%;margin:auto}.diagram .row{padding:12px 15px}.brand{font-size:20px;gap:6px}.brand svg{width:32px}
+.workbench{grid-template-columns:1fr;margin-top:16px}#commands{grid-template-columns:repeat(5,minmax(0,1fr));border:0;gap:3px}#commands button{justify-content:center;padding:10px 0}#commands code{min-width:0;font-size:13px}#commands span{display:none}#demo{padding:18px}
+.entry{grid-template-columns:1.3fr .95fr .95fr 18px;padding:13px 14px}.entry .mobileSuite{display:block}.entry>:nth-child(3),.entry>:nth-child(5){display:none}
+#limits{grid-template-columns:1fr}.filters{display:grid;grid-template-columns:1fr 1fr}#total{grid-column:span 2;margin:0}
+#explain{font-size:15px}.note{font-size:13px}section{padding-top:38px}.row{gap:8px}
+}
+@media(max-width:540px){
+header{padding:14px 0}nav button{font-size:12px;padding:8px 10px}.brand .badge{font-size:10px;padding:3px 5px}.brand{font-size:19px}
+h1{font-size:clamp(36px,10vw,49px);margin:12px 0}h2{font-size:26px}
+.stats{display:grid;grid-template-columns:1fr 1fr;row-gap:15px}.stats div{font-size:13px}.stats div:nth-child(3){border:0}
+.stats b{font-size:25px}.hero .actions{margin:18px 0 8px}.diagram .row small{font-size:11px}.diagram p{font-size:14px}.diagram select{min-width:0;max-width:54%;font-size:13px}
+.controls{gap:5px}.controls small{display:none}.controls button{padding:10px 12px}
+#commands{padding:6px;gap:2px}#commands code{font-size:clamp(10px,3vw,13px)}.line{padding:10px;gap:8px;flex-wrap:wrap}.line code{font-size:12px}.cmd{flex-wrap:wrap;gap:10px}.cmd button{width:100%}
+.pair,.tiles{gap:7px}.tile{padding:10px;min-width:0}.tile b{font-size:18px}.tile small,.tile code{font-size:11px}.tile .chip{padding:4px 5px;font-size:11px}
+.entry{grid-template-columns:1.15fr .97fr 1fr 12px;font-size:12px;gap:5px;padding:12px 10px}.entry code,.entry small,.entry .tag{font-size:11px}.filters{padding:12px;gap:8px}.filters select{font-size:13px;padding:10px 7px}
+.pager{padding:12px}.pager button{padding:7px 9px}.pager small{font-size:11px}#content{padding:14px}.step{font-size:11px;gap:6px}.step code{font-size:11px}
+}
+</style>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 180 152" aria-hidden="true"><path fill="#58f4cf" d="M0 28h43l36 104H36Z"/><path fill="#25bdcb" d="m36 132 30-91h43l-30 91Z"/><path fill="#69dfef" d="m66 41 27 91h43l-27-91Z"/><path fill="#9482ff" d="m93 132 44-120h43l-44 120Z"/><path fill="#5869ed" d="m93 132 21-57 22 57Z"/><path fill="#02a4b8" d="m36 132 21-62 22 62Z"/></svg>WayPrism <span class="badge" id="version"></span></div>
+<nav><a href="#recursos">Comandos</a><a href="#evidencias">Execuções</a><a href="#ambiente">Requisitos</a><button id="openEditor">Editor de Replay ↗</button></nav>
+</header>
+<div class="hero">
+<div>
+<div class="eyebrow">Diagnóstico Wayland · Linux</div>
+<h1>Onde a janela<br><span>parou de abrir?</span></h1>
+<p>Teste a primeira janela e a troca de monitor. Compare compositores, reproduza falhas sem o app original e gere relatórios para o CI.</p>
+<div class="actions"><a class="btn primary" href="#recursos">Explorar os 10 comandos ↓</a><a class="btn" href="#evidencias">Ver gravações</a></div>
+</div>
+<div class="diagram">
+<div class="row"><small>CI · Caso gravado</small><select id="heroApp" aria-label="Aplicativo em comparação"></select></div>
+<svg viewBox="0 0 540 258" aria-label="O WayPrism testa o mesmo app em três compositores separados">
+<defs>
+<linearGradient id="face" x1="0" x2="1" y1="0" y2=".85"><stop stop-color="#c5fff5"/><stop offset=".47" stop-color="#4adcd4"/><stop offset="1" stop-color="#4d4bcc"/></linearGradient>
+<linearGradient id="side" x2=".3" y2=".9"><stop stop-color="#6ef2ec"/><stop offset=".72" stop-color="#6650ea"/><stop offset="1" stop-color="#c4a0ff"/></linearGradient>
+<radialGradient id="glow"><stop stop-color="#7776ff" stop-opacity=".38"/><stop offset="1" stop-color="#6860ff" stop-opacity="0"/></radialGradient>
+</defs>
+<circle cx="210" cy="128" r="129" fill="url(#glow)"/>
+<g fill="none" stroke-width="2">
+<path d="M31 130H198" stroke="#75eddc"/>
+<path d="M216 113H268C302 113 277 50 321 50H352" stroke="#64f5d1"/>
+<path d="M224 129H352" stroke="#89b9ff"/>
+<path d="M216 145H268C302 145 277 208 321 208H352" stroke="#a495ff"/>
+<path class="ray" d="M31 130H183M216 113H268C302 113 277 50 321 50H352M224 129H352M216 145H268C302 145 277 208 321 208H352"/>
+</g>
+<g transform="translate(26 100)">
+<rect width="76" height="57" rx="7" stroke="#7c92b7" fill="#151e36"/>
+<path d="M0 16H76" stroke="#516687"/><path stroke="#69ecce" stroke-width="4" stroke-linecap="round" d="M9 8h.1m7 0h.1m7 0h.1"/>
+<path d="m21 28 9 8-9 8m14 0h16" fill="none" stroke="#d8e6ff" stroke-width="2.7"/>
+<text x="38" y="80" text-anchor="middle" class="mono">App</text>
+</g>
+<g stroke-width="1.2" stroke-linejoin="round">
+<path d="M199 54 139 165 227 189Z" stroke="#8dfff9" fill="url(#face)" fill-opacity=".83"/>
+<path d="M199 54 227 189 268 155Z" stroke="#b8bfff" fill="url(#side)" fill-opacity=".92"/>
+<path d="M139 165 208 137 268 155 227 189Z" fill="#2a41a1" fill-opacity=".46" stroke="#8bd2ec"/>
+<path d="M199 54 208 137" stroke="#e1eeff" opacity=".68"/>
+</g>
+<text x="204" y="215" text-anchor="middle">WayPrism</text>
+<g id="nodes"></g>
+</svg>
+<p id="heroNote" aria-live="polite"></p>
+</div>
+</div>
+<div class="stats">
+<div><b>10</b> comandos</div><div><b>3</b> compositores</div><div><b id="appCount"></b> aplicativos</div><div><b id="runCount"></b> execuções gravadas</div>
+</div>
+<section id="recursos">
+<div class="row"><h2>O que dá para testar?</h2><div class="controls"><small id="position"></small><button id="prev" aria-label="Comando anterior">←</button><button id="next" aria-label="Próximo comando">→</button></div></div>
+<div class="workbench">
+<div id="commands" role="group" aria-label="Comandos do WayPrism"></div>
+<div id="demo">
+<div class="eyebrow" id="type"></div>
+<h3 id="title" aria-live="polite"></h3>
+<p id="explain"></p>
+<div id="sample"></div>
+<div id="extra"></div>
+<div class="cmd"><code id="command"></code><button id="copy">Copiar</button></div>
+<p class="note" id="note"></p>
+</div>
+</div>
+<p class="note">A apresentação usa dados salvos e funciona offline. Os comandos são exemplos para o terminal. O WayPrism encerra o processo que inicia. Use instâncias descartáveis de apps de confiança.</p>
+</section>
+<section id="evidencias">
+<h2>Explore as execuções</h2>
+<p>123 testes de abertura, 24 com isolamento e 9 trocas de monitor no Fedora 45. Selecione uma linha para inspecionar o protocolo.</p>
+<div class="panel">
+<div class="filters">
+<select id="suite" aria-label="Bateria"><option value="">Todas as baterias</option><option value="apps">Abertura</option><option value="sandbox-apps">Sandbox</option><option value="lab">Troca de monitor</option></select>
+<select id="app" aria-label="Aplicativo"><option value="">Todos os apps</option></select>
+<select id="backend" aria-label="Compositor"><option value="">Compositores</option><option value="cage">Cage</option><option value="weston">Weston</option><option value="sway">Sway</option></select>
+<select id="status" aria-label="Resultado"><option value="">Resultados</option><option value="complete">Concluído</option><option value="protocol_error">Erro de protocolo</option><option value="client_error">Saída do cliente</option></select>
+<button id="reset" class="link">Limpar filtros</button>
+<small id="total" role="status"></small>
+</div>
+<div class="entry head" aria-hidden="true"><span>Aplicativo</span><span>Compositor</span><span>Bateria</span><span>Resultado</span><span>Última etapa</span><span></span></div>
+<div id="results"></div>
+<div class="row pager"><button id="back">← Anterior</button><small id="page"></small><button id="forward">Próxima →</button></div>
+</div>
+<p class="note">A bateria inclui resoluções escolhidas para provocar falhas. Os resultados descrevem estas configurações específicas. O número de tentativas varia por bateria. Os registros vêm dos arquivos apps.jsonl, sandbox-apps.jsonl e lab.jsonl do projeto.</p>
+</section>
+<section id="ambiente">
+<h2>Antes de rodar</h2>
+<div id="limits">
+<details open><summary>Como começar no Linux</summary><p>Python 3.9+ e a biblioteca padrão bastam para o script. Rode <code>./wayprism --help</code> na raiz do projeto. A instalação opcional com <code>./install.sh</code> usa <code>~/.local/bin</code> e recusa sobrescrever arquivos.</p><p>Sem <code>--backend</code>, Doctor e Run usam a sessão Wayland selecionada. Para uma tela privada, instale o compositor correspondente com suporte headless e Pixman. O Weston precisa de kiosk shell.</p></details>
+<details open><summary>O que um callback confirma?</summary><p>O proxy acompanha uma conexão, a primeira janela XDG e o primeiro buffer de memória compartilhada (SHM). Ele verifica a resposta associada ao pedido de frame. Não inspeciona pixels nem confirma a apresentação física.</p><p>Apps que ignoram <code>WAYLAND_SOCKET</code>, delegam a abertura ou usam buffers de GPU podem produzir resultados inconclusivos.</p></details>
+<details><summary>Perfis e isolamento com Bubblewrap</summary><p>CI e Report ao vivo criam um perfil temporário por compositor. Sem isolamento, rede, pasta de trabalho e permissões do usuário continuam disponíveis. <code>--inherit-profile</code> reutiliza as configurações pessoais.</p><p>Em telas privadas, <code>--sandbox</code> isola o cliente com Bubblewrap, oculta a pasta pessoal e separa a rede. Exige namespaces de usuário e não aceita <code>--inherit-profile</code>. Se o isolamento falhar, o teste termina com código 2. Proxy e compositor continuam no host.</p></details>
+<details><summary>Automação, prazos e códigos de saída</summary><p><code>--json</code> produz dados para o pipeline. Em CI, 0 indica sucesso em todos os compositores, 1 indica falha ou resultado inconclusivo e 2 indica erro de entrada ou execução. Preserve o código antes de gerar um relatório.</p><p><code>--timeout</code> aceita frações de segundo até 60. O padrão é 5 por espera, com um prazo separado para inicializar o compositor. Diff retorna 1 até para uma melhora. Replay com <code>--expect-match</code> aceita uma rejeição reproduzida.</p></details>
+<details><summary>Outras causas de falha</summary><p><code>missing_ack_configure</code> indica que faltou confirmar a configuração. <code>commit_before_configure</code> indica envio prematuro. <code>unknown_configure_serial</code> aponta um serial não observado. Revise a ordem das mensagens.</p><p>Um cliente pode fechar, travar ou sair com erro. Confira <code>app_exit</code> e <code>last_stage</code>. A ausência de pedido de callback é permitida, mas impede confirmar o frame. Um timeout por si só não comprova rejeição.</p></details>
+<details><summary>Privacidade e limites das gravações</summary><p>O Record não inclui títulos, pixels, argumentos ou logs brutos. Confira o JSON e o Markdown antes de compartilhar. Um processo auxiliar pode permanecer após o encerramento do cliente direto.</p><p>Replay aceita até 1 MiB, 256 eventos e dimensões de até 4096 por eixo. Recria o primeiro commit com pixels zerados e identificadores novos. Não reproduz interação, temporização, vídeo nem troca de saída.</p></details>
+</div>
+</section>
+<footer><small>WayPrism · Apache 2.0 · Dados locais do projeto</small><a href="#">Voltar ao início ↑</a></footer>
+</main>
+<dialog aria-labelledby="dialogTitle"><div class="row"><strong id="dialogTitle"></strong><button id="close">Fechar ×</button></div><div id="content"></div></dialog>
+<script>
+const data=/*WAYPRISM_DATA*/;
+const $=id=>document.getElementById(id);
+const labels={foot:'foot','gnome-calculator':'Calculadora','gnome-system-monitor':'Monitor do sistema',writer:'Writer',thunar:'Thunar',ffplay:'FFplay'};
+const nameOf=app=>labels[app]||app;
+const caps=s=>s[0].toUpperCase()+s.slice(1);
+const suites={apps:'Abertura','sandbox-apps':'Sandbox',lab:'Troca de monitor'};
+const rows=Object.entries(data.cases).flatMap(([suite,list])=>list.map(row=>({suite,row})));
+const apps=[...new Set(rows.map(({row})=>row.app))];
+const isolated=data.cases['sandbox-apps'];
+const backends=['cage','weston','sway'];
+const dialog=document.querySelector('dialog');
+const element=(tag,text,cls)=>{
+ const el=document.createElement(tag);
+ if(text!=null)el.textContent=text;
+ if(cls)el.className=cls;
+ return el;
+};
+function button(label,action){
+ const b=element('button',label);
+ b.onclick=action;
+ return b;
+}
+function save(file,body){
+ const json=file.endsWith('.json');
+ const blob=new Blob([json?JSON.stringify(body,null,2):body],{type:json?'application/json':'text/markdown;charset=utf-8'});
+ const a=element('a');
+ a.download=file;
+ a.href=URL.createObjectURL(blob);
+ a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+function show(title,wide=false){
+ $('dialogTitle').textContent=title;
+ $('content').replaceChildren();
+ dialog.classList.toggle('wide',wide);
+ if(!dialog.open)dialog.showModal();
+ dialog.scrollTop=0;
+ $('close').focus();
+}
+$('close').onclick=()=>dialog.close();
+dialog.onclose=()=>{if(!dialog.open)$('content').replaceChildren()};
+function editor(row){
+ show('Editor de Replay',true);
+ const frame=element('iframe');
+ frame.title='Editor de Replay';
+ if(row)frame.onload=()=>{
+  const win=frame.contentWindow;
+  win.importRecording(row);
+ };
+ frame.srcdoc=data.editor;
+ $('content').append(frame);
+}
+$('openEditor').onclick=()=>editor();
+function inspect(row){
+ show((row.app?nameOf(row.app)+' · ':'')+caps(row.backend)+(row.output?' · '+row.output:''));
+ const content=$('content');
+ content.append(element('code',row.status+(row.sandbox?' · sandbox '+row.sandbox:''),row.ok?'good':'bad'));
+ const info=[];
+ if(row.shm)info.push('Buffer SHM '+row.shm.width+' × '+row.shm.height);
+ if(row.protocol_error)info.push(row.protocol_error.interface+' · erro '+row.protocol_error.code);
+ if(row.app_exit!=null)info.push('Saída do cliente '+row.app_exit);
+ if(row.finding)info.push(row.finding);
+ if(row.unconfirmed_frames!=null)info.push('Frames sem confirmação '+row.unconfirmed_frames);
+ if(info.length)content.append(element('p',info.join(' · ')));
+ for(const [i,event] of (row.trace||[]).entries()){
+  const item=element('div',null,'step');
+  const details=Object.entries(event).filter(([k])=>k!=='stage').map(([k,v])=>k+'='+v);
+  item.append(element('small',String(i+1).padStart(2,'0')),element('code',event.stage,'lilac'),element('span',details.join(' ')));
+  content.append(item);
+ }
+ for(const check of row.checks||[]){
+  const item=element('div',null,'step');
+  item.append(element('code',check.interface),element('span',(check.advertised?'v'+check.advertised:'ausente')+' · '+(check.required?'exigida':'opcional')));
+  content.append(item);
+ }
+ for(const sample of row.samples||[])content.append(element('p',sample.output+' · '+sample.scale_120/1.2+'% · SHM '+sample.buffer.join(' × ')+' · viewport '+sample.viewport.join(' × ')));
+ const acts=element('div',null,'actions');
+ acts.append(button('Baixar JSON',()=>save((row.app||'doctor')+'-'+row.backend+(row.output?'-'+row.output:'')+'.json',row)));
+ if(row.backend==='weston'&&row.trace?.some(e=>e.stage==='set_window_geometry'))acts.append(button('Abrir no editor',()=>editor(row)));
+ content.append(acts);
+}
+$('version').textContent=data.version;
+$('appCount').textContent=apps.length;
+$('runCount').textContent=rows.length;
+for(const app of apps){
+ $('app').add(new Option(nameOf(app),app));
+ if(isolated.some(r=>r.app===app))$('heroApp').add(new Option(nameOf(app),app));
+}
+function compare(){
+ const app=$('heroApp').value;
+ const svg=$('nodes');
+ svg.replaceChildren();
+ const create=(tag,attrs,text)=>{
+  const node=document.createElementNS(svg.namespaceURI,tag);
+  for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);
+  if(text)node.textContent=text;
+  return node;
+ };
+ for(const [i,backend] of backends.entries()){
+  const row=isolated.find(r=>r.app===app&&r.backend===backend);
+  const group=create('g',{class:'node',transform:'translate(347 '+(20+i*79)+')',role:'button',tabindex:0,'aria-label':'Ver eventos de '+caps(backend)+' · '+row.last_stage});
+  const color=row.ok?'#63f6d3':'#ffa18a';
+  group.append(create('rect',{width:169,height:60,rx:10,stroke:row.ok?'#365369':'#81494c',fill:row.ok?'#112135':'#2b1b27'}),
+   create('text',{x:15,y:25},caps(backend)),create('text',{x:15,y:46,class:'mono'},row.last_stage),
+   create('circle',{cx:145,cy:23,r:10,fill:color,'fill-opacity':.14}),
+   create('path',{d:row.ok?'M140 23l4 4 6-8':'M141 19l8 8m0-8-8 8',fill:'none',stroke:color,'stroke-linecap':'round','stroke-linejoin':'round','stroke-width':2}));
+  group.onclick=()=>inspect(row);
+  group.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inspect(row)}};
+  svg.append(group);
+ }
+ $('heroNote').textContent=(app==='foot'?'O foot saiu com código 230 no Weston sem wl_seat. No Cage e no Sway, recebeu o callback.':'Os três compositores enviaram o callback com o cliente isolado.')+' Selecione um compositor para ver os eventos.';
+}
+$('heroApp').onchange=compare;
+compare();
+
+const fixture='tests/fixtures/qt5ct-625.json';
+const commands=[
+ ['doctor','Interfaces','Ambiente','O compositor oferece o que o app exige?',
+ 'O Doctor consulta as interfaces e versões sem abrir uma janela. O foot precisa de um assento de entrada. Nesta comparação, só o Cage anunciou wl_seat.',
+ './wayprism doctor --backend weston --require wl_seat',
+ 'Troque weston por cage para comparar. Use --require wl_compositor:4 para exigir uma versão mínima.'],
+ ['run','Primeira janela','Protocolo','Acompanhe o primeiro frame',
+ 'O proxy observa a configuração da janela, a confirmação do serial e o commit com buffer. No Cage, o foot recebeu a resposta para o callback solicitado.',
+ './wayprism run --headless -- foot -c /dev/null -S -H /usr/bin/true',
+ 'Sem --headless, o teste usa a sessão atual. Use --json para salvar os eventos.'],
+ ['ci','Comparação','Automação','Compare o mesmo app em três ambientes',
+ 'O CI inicia um processo por compositor com um perfil temporário. Nesta bateria com Bubblewrap, o Weston foi o único em que o foot saiu antes de criar a janela.',
+ './wayprism ci --backend all --sandbox --json -- /usr/bin/foot -c /dev/null -S -H /usr/bin/true > resultado.json',
+ 'O padrão inclui Cage e Weston. A opção all adiciona Sway. Use --sandbox para isolar o cliente. O pipeline recebe 1 quando o app falha e 2 quando o executor falha.'],
+ ['record','Gravação','Captura','Guarde uma falha reproduzível',
+ 'Esta gravação do qt5ct preserva os pedidos de tamanho, o ACK e o primeiro commit. O Weston rejeitou a janela com o código 4. Abra os eventos para conferir a sequência.',
+ './wayprism record --backend weston --weston-size 800x625 --sandbox -o caso.json -- qt5ct',
+ 'O arquivo precisa ter um nome novo. Uma rejeição compatível é salva mesmo com saída 1.'],
+ ['replay','Reprodução','Cliente sintético','Reproduza a falha sem o qt5ct',
+ 'O Replay usa a gravação para reconstruir o primeiro commit XDG/SHM com pixels zerados. Um erro reproduzido pode ser o resultado esperado.',
+ './wayprism replay '+fixture+' --expect-match',
+ 'Com --backend all, compare três destinos. Para um JSON de CI, use --source weston. O editor simula dimensões, e a CLI executa a reprodução.'],
+ ['fit','Dimensões','Geometria','Calcule o espaço que falta',
+ 'O Fit compara a última geometria explícita com a configuração de tela cheia confirmada. Neste caso, basta aumentar a altura em uma unidade e manter a largura.',
+ './wayprism fit '+fixture+' --verify',
+ 'Sem --verify, o cálculo funciona offline. A verificação exige a rejeição original seguida de um callback no tamanho ajustado.'],
+ ['diff','Regressões','Análise offline','Encontre a primeira divergência',
+ 'O Diff normaliza identificadores e seriais antes de comparar etapas. Nas duas gravações do qt5ct, a primeira mudança aparece na configuração enviada pelo Weston.',
+ './wayprism diff antes.json depois.json',
+ 'Salve os dois arquivos na pasta do WayPrism. O código 1 indica diferença, inclusive quando o resultado melhorou.'],
+ ['minimize','Redução','Investigação','Qual pedido mantém a falha?',
+ 'O redutor confirma o erro original, tenta retirar pedidos de tamanho e verifica o resultado final. No caso do qt5ct, a geometria explícita basta para repetir a rejeição.',
+ './wayprism minimize '+fixture+' -o minimo.json',
+ 'Aceita rejeições reproduzíveis de até 64 eventos. Preserva diagnóstico, interface e código de erro. Não garante o menor caso possível.'],
+ ['lab','Monitores','Sway privado','A janela redesenha ao mudar de monitor?',
+ 'O Lab desativa a primeira saída virtual e aguarda outra anexação SHM com callback na segunda. Veja como o buffer do foot muda enquanto o tamanho lógico permanece igual.',
+ './wayprism lab --sandbox --json -- /usr/bin/foot -c /dev/null -S -H /usr/bin/true > lab.json',
+ 'Exige Sway, swaymsg e suporte do app a nomes de saída, escala fracionária e viewport. A tolerância é de um pixel por eixo.'],
+ ['report','Relatório','Markdown','Compartilhe um diagnóstico reproduzível',
+ 'O Report transforma resultados salvos em Markdown com etapas, erro do servidor, diagnóstico e comando de reprodução. Veja o relatório gerado pelo WayPrism para o qt5ct.',
+ './wayprism report --from '+fixture+' --app "qt5ct 1.9" -o relato.md',
+ 'Também aceita dados de Doctor, CI, Replay, Fit e Lab. Sem --from, inicia os testes. Revise os campos públicos antes de compartilhar.']
+];
+let current=0;
+const lab=data.cases.lab.find(r=>r.app==='foot');
+const foot=isolated.filter(r=>r.app==='foot');
+const cageFoot=foot.find(r=>r.backend==='cage');
+function example(index){
+ current=(index+commands.length)%commands.length;
+ const [id,label,type,title,about,cmd,note]=commands[current];
+ for(const [i,b] of [...$('commands').children].entries())b.setAttribute('aria-pressed',i===current);
+ $('position').textContent=String(current+1).padStart(2,'0')+' / '+commands.length;
+ $('type').textContent=type+' · '+id;
+ $('title').textContent=title;
+ $('explain').textContent=about;
+ $('command').textContent=cmd;
+ $('copy').textContent='Copiar';
+ $('note').textContent=note;
+ const sample=$('sample'),extra=$('extra');
+ sample.replaceChildren();
+ extra.replaceChildren();
+ const action=(text,fn)=>extra.append(button(text,fn));
+ const line=(left,center,right,cls='good')=>{
+  const el=element('div',null,'line');
+  el.append(element('code',left),element('span',center,'muted'),element('code',right,cls));
+  sample.append(el);
+ };
+ const pair=(...columns)=>{
+  const container=element('div',null,'pair');
+  for(const [title,value,label,cls] of columns){
+   const tile=element('div',null,'tile');
+   if(id==='lab')tile.append(element('div',null,'screen'));
+   tile.append(element('small',title),element('b',value,cls),element('code',label));
+   container.append(tile);
+  }
+  sample.append(container);
+ };
+ switch(id){
+ case 'doctor':
+  for(const r of Object.values(data.doctors)){
+   const check=r.checks.find(c=>c.interface==='wl_seat');
+   line(caps(r.backend),'wl_seat',r.ok?'v'+check.advertised:'ausente',r.ok?'good':'bad');
+   action('Interfaces do '+caps(r.backend),()=>inspect(r));
+  }
+  break;
+ case 'run': {
+  const steps=element('div',null,'steps');
+  for(const e of cageFoot.trace)steps.append(element('code',e.stage,e.stage==='frame.done'?'good':''));
+  sample.append(steps);
+  action('Inspecionar o protocolo',()=>inspect(cageFoot));
+  break;
+ }
+ case 'ci':
+  for(const backend of backends){
+   const r=foot.find(r=>r.backend===backend);
+   line(caps(backend),r.last_stage,r.status,r.ok?'good':'bad');
+  }
+  action('Ver os 24 testes isolados',()=>filterBy('sandbox-apps'));
+  break;
+ case 'record':
+  line('qt5ct 1.9','Weston · '+data.capture.output,data.capture.status,'bad');
+  line(data.capture.last_stage,'xdg_wm_base','erro 4','bad');
+  action('Ver eventos',()=>inspect(data.capture));
+  action('Baixar caso.json',()=>save('caso.json',data.capture));
+  break;
+ case 'replay':
+  pair(['Resultado original','FAIL','protocol_error','bad'],['Resultado esperado','MATCH','xdg_wm_base · erro 4','good']);
+  action('Abrir editor de Replay',()=>editor());
+  action('Gravação de referência',()=>inspect(data.capture));
+  break;
+ case 'fit':
+  pair(['Tela original',data.plan.original,'Rejeição gravada','bad'],['Estimativa offline',data.plan.suggested,'Altura +'+data.plan.increase.height,'good']);
+  action('Simular outras dimensões',()=>editor());
+  break;
+ case 'diff':
+  sample.append(element('small','Etapa '+data.diff.first_change.step+' · '+data.diff.fields.status.join(' → ')));
+  line('Antes','',data.diff.first_change.before,'bad');
+  line('Depois','',data.diff.first_change.after);
+  action('Baixar antes.json',()=>save('antes.json',data.capture));
+  action('Baixar depois.json',()=>save('depois.json',data.after));
+  break;
+ case 'minimize':
+  for(const e of data.capture.trace){
+   if(e.stage==='set_min_size')line(e.stage,e.width+' × '+e.height,'dispensável','lilac');
+   if(e.stage==='set_window_geometry')line(e.stage,e.width+' × '+e.height,'mantido');
+  }
+  action('Ver caso original',()=>inspect(data.capture));
+  break;
+ case 'lab':
+  pair(...lab.samples.map(s=>[s.output+' · '+s.scale_120/1.2+'%',s.buffer.join(' × '),'Viewport '+s.viewport.join(' × '),'good']));
+  action('Eventos do foot',()=>inspect(lab));
+  action('Ver as 9 trocas de monitor',()=>filterBy('lab'));
+  break;
+ case 'report':
+  line('relato.md','qt5ct 1.9','Markdown','lilac');
+  action('Ler relatório',()=>{show('Relatório · qt5ct');$('content').append(element('pre',data.report))});
+  action('Baixar relato.md',()=>save('relato.md',data.report));
+  break;
+ }
+}
+commands.forEach(([cmd,label],i)=>{
+ const b=button('',()=>example(i));
+ b.setAttribute('aria-label',cmd+' · '+label);
+ b.append(element('code',cmd),element('span',label));
+ $('commands').append(b);
+});
+$('prev').onclick=()=>example(current-1);
+$('next').onclick=()=>example(current+1);
+$('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText($('command').textContent);$('copy').textContent='Copiado'}
+ catch{getSelection().selectAllChildren($('command'));$('copy').textContent='Copie a seleção'}
+};
+example(0);
+
+const filters=['suite','app','backend','status'];
+let page=0;
+function results(){
+ const list=rows.filter(({row,suite})=>filters.every(k=>!$(k).value||$(k).value===(k==='suite'?suite:row[k])));
+ const pages=Math.ceil(list.length/8);
+ $('results').replaceChildren();
+ $('total').textContent=list.length+' de '+rows.length;
+ $('page').textContent=pages?'Página '+(page+1)+' de '+pages:'Sem resultados';
+ $('back').disabled=page===0;
+ $('forward').disabled=page+1>=pages;
+ for(const {suite,row} of list.slice(page*8,page*8+8)){
+  const b=button('',()=>inspect(row));
+  b.className='entry';
+  const name=element('strong',nameOf(row.app));
+  name.append(element('small','Tentativa '+row.attempt));
+  name.append(element('small',suites[suite],'mobileSuite'));
+  const backend=element('span',caps(row.backend));
+  if(row.output)backend.append(element('small',row.output));
+  b.append(name,backend,element('span',suites[suite]),element('code',row.ok?'Concluído':row.status==='client_error'?'Saída do app':'Rejeição',row.ok?'tag good':'tag bad'),element('code',row.last_stage,'muted'),element('span','↗'));
+  $('results').append(b);
+ }
+ if(!list.length)$('results').append(element('p','Nenhuma execução combina com esses filtros. Use “Limpar filtros” para voltar.','line'));
+}
+function filterBy(suite){
+ for(const k of filters)$(k).value=k==='suite'?suite:'';
+ page=0;
+ results();
+ $('evidencias').scrollIntoView();
+}
+for(const k of filters)$(k).onchange=()=>{page=0;results()};
+$('back').onclick=()=>{page--;results()};
+$('forward').onclick=()=>{page++;results()};
+$('reset').onclick=()=>filterBy('');
+results();
+</script>
+</html>

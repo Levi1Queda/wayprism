@@ -2,14 +2,51 @@
 
 [Início](../README.pt-BR.md) · [Replay](REPLAY.md) · [English](en/LAB.md)
 
+## Quanto espaço falta?
+
+```sh
+caso=tests/fixtures/qt5ct-625.json
+./wayprism fit "$caso"
+./wayprism fit "$caso" --verify --json > ajuste.json
+./wayprism report --from ajuste.json
+```
+
+O primeiro comando funciona offline. A tela de 800 × 625 precisa de mais
+uma unidade de altura para a janela de 800 × 626. O Fit usa a última
+geometria lógica explícita do papel XDG final e o configure confirmado.
+Conserva a folga em cada eixo. O tamanho do buffer SHM pode incluir escala
+e decorações e fica fora do cálculo.
+
+Use uma gravação compatível com [Replay](REPLAY.md) ou um JSON de CI com uma
+única execução do Weston. O caso precisa ter uma rejeição de geometria em
+tela cheia com `xdg_wm_base` código 4 e tamanho configurado igual ao da saída.
+O Fit aceita `-` para ler da entrada padrão. O limite é 1 MiB.
+
+Com `--verify`, o WayPrism inicia dois displays privados do Weston. Para
+confirmar o ajuste, a primeira reprodução precisa repetir a rejeição e a
+segunda receber o callback com a configuração esperada e os mesmos pedidos
+do cliente sintético. Isso testa a gravação. O aplicativo real pode escolher
+outra geometria ao receber a nova configuração.
+
+- **Saída 0** indica cálculo concluído ou, com `--verify`, ajuste confirmado.
+- **Saída 1** indica que o par de resultados esperado não foi confirmado.
+- **Saída 2** indica erro de entrada ou execução, inclusive Weston ausente.
+
 ## Edite um cenário sem alterar a gravação
 
-Abra [tools/replay.html](../tools/replay.html) no navegador local.
-O caso de 625 pixels já vem carregado. Clique em **Altura exata** para testar
-626. Baixe `case.json` na pasta do projeto e copie o comando para o terminal.
-O arquivo preserva a referência original. A altura escolhida vai no comando.
-Também é possível abrir um JSON individual do Weston com geometria explícita.
-O desenho é uma estimativa e não executa programas. A página funciona offline.
+Abra o [editor offline](../tools/replay.html). Escolha qt5ct, Calculadora ou
+Monitor do sistema. Também é possível abrir um JSON individual ou de CI com
+uma janela do Weston em tela cheia, geometria explícita e ACK válido.
+Confira **Eventos da gravação** para comparar o configure com a geometria.
+A hachura amplia excessos pequenos. Os números indicam as medidas do cenário.
+
+Ajuste largura e altura ou clique em **Ajustar para 800 × 626** no exemplo
+inicial. Para verificar o par de tamanhos calculado a partir da gravação,
+marque **Comparar o original com o ajuste automático**. Alterar as medidas
+manualmente volta ao Replay individual. Baixe `case.json` na pasta do
+WayPrism e execute o comando copiado nessa pasta. O arquivo mantém os campos
+da execução original do Weston, inclusive campos extras. Revise antes de
+compartilhar. O navegador só estima o encaixe.
 
 ## Diff
 

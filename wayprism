@@ -20,7 +20,7 @@ import tempfile
 import time
 
 
-VERSION = "0.1.0-beta.5"
+VERSION = "0.1.0-beta.6"
 BACKENDS = ("cage", "weston", "sway")
 
 
@@ -660,6 +660,8 @@ def replay_source(data, source):
     validate(isinstance(runs, list) and 1 <= len(runs) <= len(BACKENDS))
     if source:
         runs = [r for r in runs if r["backend"] == source]
+        if len(runs) != 1:
+            raise ReplayError(f"Expected exactly one {source} recording.")
     if len(runs) != 1:
         raise ReplayError("Select exactly one captured backend with --source.")
     row = runs[0]
@@ -1001,18 +1003,40 @@ def describe_event(event):
 def markdown(data, app):
     """Render selected structured fields only. Never interpolate free-form log text."""
     validate(data["format"] == 1 and type(data["ok"]) is bool)
-    runs = data.get("runs", [data])
-    validate(isinstance(runs, list) and 1 <= len(runs) <= len(BACKENDS))
-    validate(all(r["ok"] for r in runs) == data["ok"])
+    is_fit = data.get("mode") == "fit"
     is_doctor = "checks" in data or data.get("mode") == "doctor"
     title = "Wayland display requirements" if is_doctor else "Wayland window startup"
+    if is_fit:
+        title = "Weston fullscreen fit"
     if app:
         title += f" — `{app}`"
-    lines = ["# " + title, "", f"**{sum(r['ok'] is True for r in runs)} of {len(runs)} checks passed.**", ""]
-    if data.get("mode") == "lab":
-        lines += ["Expected matching SHM callbacks at 100% and 125% after a virtual output change.", ""]
-    elif not is_doctor:
-        lines += ["Expected a configure acknowledgment and a matching first-frame callback.", ""]
+    lines = ["# " + title, ""]
+    if is_fit:
+        runs = data.get("runs", [])
+        validate(isinstance(runs, list))
+        plan = fit_dimensions(resolution(data["original"]), resolution(data["geometry"]))
+        validate(all(data[key] == value for key, value in plan.items()))
+        lines += ["Window `{geometry}` · Weston `{original}` → `{suggested}`".format(**plan), ""]
+        if "runs" not in data:
+            validate(data["verified"] is None and data["ok"])
+            lines += ["**Estimate only.** No compositor was started.", ""]
+        else:
+            validate(len(runs) == 2 and all(r["backend"] == "weston" and r["mode"] == "replay" for r in runs))
+            validate([r["output"] for r in runs] == [plan["original"], plan["suggested"]])
+            verified = fit_verified(runs, plan)
+            validate(data["verified"] is verified and data["ok"] is verified)
+            lines += ["Expected the original rejection followed by a callback at the adjusted size.",
+                      "", "**" + ("Verified" if verified else "Not verified") + ".**", ""]
+        lines += ["`wayprism fit case.json --verify`", ""]
+    else:
+        runs = data.get("runs", [data])
+        validate(isinstance(runs, list) and 1 <= len(runs) <= len(BACKENDS))
+        validate(all(r["ok"] for r in runs) == data["ok"])
+        lines += [f"**{sum(r['ok'] is True for r in runs)} of {len(runs)} checks passed.**", ""]
+        if data.get("mode") == "lab":
+            lines += ["Expected matching SHM callbacks at 100% and 125% after a virtual output change.", ""]
+        elif not is_doctor:
+            lines += ["Expected a configure acknowledgment and a matching first-frame callback.", ""]
     for row in runs:
         backend, status = row["backend"], row["status"]
         validate(row["format"] == 1 and backend in (*BACKENDS, "session"))
@@ -1071,6 +1095,15 @@ def markdown(data, app):
             validate(finding in HINTS or finding == "geometry_exceeds_fullscreen")
             advice = HINTS.get(finding, "Compare the committed geometry with the acknowledged fullscreen limit.")
             lines += [f"WayPrism finding `{finding}`", "", advice, ""]
+            if finding == "geometry_exceeds_fullscreen" and backend == "weston":
+                try:
+                    capture = replay_source(row, "weston")
+                    plan = fit_plan(capture, replay_steps(capture))
+                except (KeyError, TypeError, ValueError, AttributeError, argparse.ArgumentTypeError):
+                    pass  # Report can describe more cases than Replay supports.
+                else:
+                    lines += ["Suggested Weston output `{suggested}` (width +{increase[width]}, "
+                              "height +{increase[height]}).".format(**plan), ""]
         elif status == "client_error" and row.get("last_stage") == "registry" and "wl_seat" not in row.get("globals", {}):
             lines += ["No seat observed. Check whether this client requires input with Doctor.", ""]
         elif status == "runner_error":
@@ -1117,7 +1150,7 @@ def markdown(data, app):
                 if seconds != 5:
                     cmd += f" --timeout {seconds}"
             lines += ["Reproduction template", "", f"`{cmd} -- ./my-app`", ""]
-    if not is_doctor:
+    if not is_doctor and runs:
         lines += ["## Before sharing", "",
                   "Add the app and compositor versions, expected behavior and safe reproduction steps. "
                   "Check whether the symptom persists without the proxy. A frame callback does not verify pixels.", ""]
@@ -1138,7 +1171,7 @@ def write_report(args, data):
     except FileExistsError:
         print("Output already exists. Choose a new file.", file=sys.stderr)
         return 2
-    except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError, RecursionError):
+    except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError, RecursionError, argparse.ArgumentTypeError):
         print("Cannot create report. Check the format 1 JSON, app label and file permissions.", file=sys.stderr)
         return 2
     return 0
@@ -1216,7 +1249,7 @@ def diff_command(argv):
                 pair = [f"{number(e['width'])}x{number(e['height'])}" if e else None for e in pair]
             if pair[0] != pair[1]:
                 fields[name] = pair
-    except (KeyError, TypeError, OSError, ValueError, IndexError, AttributeError, RecursionError):
+    except (KeyError, TypeError, OSError, ValueError, IndexError, AttributeError, RecursionError, argparse.ArgumentTypeError):
         parser.error("expected two format 1 traces, select one backend with --source for CI JSON")
     different = bool(change or fields)
     if args.json:
@@ -1288,6 +1321,90 @@ def minimize_command(argv):
     return 0
 
 
+def fit_plan(row, steps):
+    """Keep unused space on either axis. Never infer logical dimensions from SHM."""
+    original = resolution(row["output"])
+    trace = row["trace"]
+    config = next(e for e in reversed(trace) if e["stage"] == "configure")
+    geometry = next((size for stage, size in reversed(steps) if stage == "set_window_geometry"), None)
+    if (config.get("fullscreen") is not True or not geometry
+            or (number(config["width"]), number(config["height"])) != original):
+        raise ReplayError("Fit requires explicit geometry and a fullscreen configure matching the Weston output.")
+    if row.get("finding") != "geometry_exceeds_fullscreen" or row.get("protocol_error", {}).get("code") != 4:
+        raise ReplayError("Fit requires a recorded fullscreen geometry rejection.")
+    return fit_dimensions(original, geometry)
+
+
+def fit_dimensions(original, geometry):
+    target = tuple(map(max, original, geometry))
+    if target == original:
+        raise ReplayError("The window already fits the recorded output.")
+    return dict(original="%dx%d" % original, geometry="%dx%d" % geometry, suggested="%dx%d" % target,
+                increase=dict(width=target[0]-original[0], height=target[1]-original[1]))
+
+
+def fit_verified(rows, plan):
+    before, after = rows
+    if not before.get("replay", {}).get("matched") or not after["ok"]:
+        return False
+    try:
+        baseline = replay_source(before, "weston")
+        steps = replay_steps(baseline)
+        if fit_plan(baseline, steps) != plan:
+            return False
+        candidate = replay_source(after, "weston")
+        return (candidate["output"] == plan["suggested"] and steps == replay_steps(candidate)
+                and any(e["stage"] == "configure" and e.get("fullscreen") is True
+                        and (e.get("width"), e.get("height")) == resolution(candidate["output"])
+                        for e in candidate["trace"]))
+    except (KeyError, TypeError, ValueError, AttributeError, argparse.ArgumentTypeError):
+        return False
+
+
+def fit_command(argv):
+    parser = argparse.ArgumentParser(prog="wayprism fit",
+        description="Calculate the extra space for a rejected Weston window offline.")
+    parser.add_argument("file", help="Weston recording, CI JSON or - for stdin")
+    parser.add_argument("--verify", action="store_true",
+                        help="replay the original and adjusted sizes on two private Weston displays")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--timeout", type=float, default=5, help="seconds per replay (default 5)")
+    args = parser.parse_args(argv)
+    if not 0 < args.timeout <= 60:
+        parser.error("timeout must be greater than 0 and at most 60 seconds")
+    try:
+        args.capture = replay_source(read_json(args.file), "weston")
+        args.steps = replay_steps(args.capture)
+        plan = fit_plan(args.capture, args.steps)
+    except ReplayError as error:
+        parser.error(str(error))
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError, RecursionError, argparse.ArgumentTypeError, OSError):
+        parser.error("expected one replayable Weston fullscreen geometry rejection (format 1, up to 1 MiB)")
+    data = dict(format=1, mode="fit", ok=True, verified=None, **plan)
+    code = 0
+    if args.verify:
+        args.mode, args.sandbox = "replay", False
+        rows = []
+        for size in (plan["original"], plan["suggested"]):
+            args.weston_size = resolution(size)
+            rows.append(check(args, "weston"))
+        verified = fit_verified(rows, plan)
+        data.update(runs=rows, ok=verified, verified=verified)
+        code = 2 if any(row["status"] == "runner_error" for row in rows) else int(not verified)
+    if args.json:
+        print(json.dumps(data))
+    else:
+        print("Weston  {original} -> {suggested}  window {geometry}".format(**plan))
+        print("  Extra space  width +{width}  height +{height}".format(**plan["increase"]))
+        if args.verify:
+            for row in rows:
+                show(row, compact=True)
+            print("VERIFIED" if verified else "NOT VERIFIED")
+        else:
+            print("  Estimate only. Add --verify to test both sizes on private Weston displays.")
+    return code
+
+
 def replay_command(argv):
     parser = argparse.ArgumentParser(prog="wayprism replay",
         description="Rebuild an XDG/SHM first commit on a private compositor without the source app.")
@@ -1339,6 +1456,8 @@ def replay_command(argv):
 
 
 def main(argv):
+    if argv[:1] == ["fit"]:
+        return fit_command(argv[1:])
     if argv[:1] == ["diff"]:
         return diff_command(argv[1:])
     if argv[:1] == ["minimize"]:
@@ -1353,7 +1472,7 @@ def main(argv):
                      "record": "Record one disposable client on a private display for WayPrism Replay.",
                      "report": "Write Markdown from saved JSON or run a disposable client on private displays.",
                      "ci": "Compare a disposable client on private displays. Add Sway with --backend all."}[mode],
-        epilog="Commands: run, doctor, ci, report, record, replay, diff, minimize, lab. Use --help after a command." if mode == "run" else None)
+        epilog="Commands: run, doctor, ci, report, record, replay, fit, diff, minimize, lab. Use --help after a command." if mode == "run" else None)
     parser.add_argument("--version", action="version", version=f"WayPrism {VERSION}")
     matrix = mode in ("ci", "report")
     if mode == "record":

@@ -127,3 +127,12 @@ one individual report per line with `app` and `attempt`. The repository
 of 1/120, SHM size, viewport and callback. `unconfirmed_frames` counts
 observed callbacks with a stale scale or unconfirmed size. Diff compares
 output names as well as dimensions and scale.
+
+## Fit
+
+[Fit](LAB.md) uses `mode: "fit"` with `original`, `geometry`, `suggested`
+and `increase` containing `width` and `height`. Offline, `ok` indicates a
+successful calculation and `verified` is null. With `--verify`, `runs` contains
+the original and adjusted replays in order. Both `ok` and `verified` indicate
+whether the expected pair was confirmed. Successful verification has
+`runs[0].ok` false and `runs[1].ok` true. Report accepts both modes.

@@ -1,5 +1,17 @@
 # WayPrism release notes
 
+## 0.1.0-beta.6 · preview
+
+- Open the standalone [Portuguese guide](WayPrism.html) from a checkout.
+  Browse all ten commands, inspect 156 saved runs and open compatible
+  Weston captures directly in the integrated Replay editor.
+- Calculate the extra width and height for a recorded Weston rejection
+  with `fit`. Use `--verify` to replay both sizes. Report distinguishes
+  offline estimates from verified comparisons.
+- Inspect original Wayland events in the [offline editor](tools/replay.html).
+  Open CI results, switch between three recorded failures, adjust both axes
+  and copy a single replay or a paired verification command.
+
 ## 0.1.0-beta.5 · public beta
 
 - Compare traces offline, minimize size-related requests in a reproduced

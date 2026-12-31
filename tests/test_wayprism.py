@@ -83,6 +83,74 @@ class Registry(unittest.TestCase):
         self.assertTrue(w.done)
 
 
+class Fit(unittest.TestCase):
+    def setUp(self):
+        self.row = json.loads((ROOT / "tests/fixtures/qt5ct-625.json").read_text())
+
+    def fit(self, data, *flags, code=0):
+        result = subprocess.run([sys.executable, "-I", ROOT / "wayprism", "fit", "-", "--json", *flags],
+                                env={"PATH": ""}, input=json.dumps(data), capture_output=True,
+                                text=True, timeout=5)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        return json.loads(result.stdout) if result.stdout else None
+
+    def test_offline_from_ci(self):
+        self.row.update(hint="PRIVATE", command=["PRIVATE"])
+        result = self.fit(dict(format=1, runs=[{"backend": "cage"}, self.row]))
+        self.assertEqual(result["suggested"], "800x626")
+        self.assertEqual(result["increase"], dict(width=0, height=1))
+        self.assertIsNone(result["verified"])
+        self.assertIn("Estimate only", API["markdown"](result, None))
+        with self.assertRaises(ValueError):
+            API["markdown"](dict(result, suggested="PRIVATE"), None)
+        self.assertNotIn("PRIVATE", str(result))
+        self.assertIn("Suggested Weston output `800x626`", API["markdown"](self.row, None))
+
+    def test_only_final_geometry_and_no_shrink(self):
+        self.row["trace"].insert(5, dict(stage="set_window_geometry", width=2000, height=2000))
+        self.row["trace"][6].update(width=810, height=620)
+        self.assertEqual(self.fit(self.row)["suggested"], "810x625")
+        self.row["trace"][6]["height"] = 650
+        self.assertEqual(self.fit(self.row)["increase"], dict(width=10, height=25))
+
+    def test_invalid_or_ambiguous_input(self):
+        self.assertIsNone(self.fit(dict(format=1, runs=[self.row, self.row]), code=2))
+        self.assertIsNone(self.fit(dict(self.row, trace=[]), code=2))
+        for i, changes in [(4, dict(fullscreen=False)), (4, dict(width=801)),
+                           (5, dict(width=4097)), (5, dict(height=625)), (6, dict(serial=2))]:
+            row = json.loads(json.dumps(self.row))
+            row["trace"][i].update(changes)
+            self.assertIsNone(self.fit(row, "--verify", code=2))
+        del self.row["trace"][5]
+        self.assertIsNone(self.fit(self.row, code=2))
+
+    def test_no_weston_is_not_verified(self):
+        result = self.fit(self.row, "--verify", code=2)
+        self.assertIs(result["verified"], False)
+        self.assertEqual([r["output"] for r in result["runs"]], ["800x625", "800x626"])
+        self.assertIn("Not verified", API["markdown"](result, None))
+
+    def test_verification_requires_matching_baseline_and_same_requests(self):
+        plan = API["fit_plan"](self.row, API["replay_steps"](self.row))
+        self.row.update(mode="replay", replay=dict(matched=True, source="weston"))
+        after = json.loads(json.dumps(self.row))
+        after.update(status="complete", ok=True, output="800x626", last_stage="frame.done")
+        del after["finding"], after["protocol_error"]
+        after["trace"][4]["height"] = 626
+        after["trace"].append(dict(stage="frame.done", callback=17))
+        after["replay"]["matched"] = False
+        pair = dict(format=1, mode="fit", ok=True, verified=True, runs=[self.row, after], **plan)
+        self.assertIn("**Verified.**", API["markdown"](pair, None))
+        self.row["replay"]["matched"] = False
+        with self.assertRaises(ValueError):
+            API["markdown"](pair, None)
+        self.assertFalse(API["fit_verified"]([self.row, after], plan))
+        self.row["replay"]["matched"] = True
+        after["trace"][5]["width"] = 799
+        self.assertFalse(API["fit_verified"]([self.row, after], plan))
+
+
 class Integration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -237,6 +305,10 @@ sys.exit(10 + visible + 2*reachable + 4*inherited + 8*cwd + 16*shared_net + 32*s
         fixed = self.replay_json(case, "--weston-size", "800x626")
         self.assertTrue(fixed["ok"])
         self.assertFalse(fixed["matched"])
+        verification = subprocess.check_output([sys.executable, "-I", self.probe, "fit", case, "--verify", "--json"],
+                                               timeout=20, text=True)
+        self.assertTrue(json.loads(verification)["verified"])
+        self.assertIn("**Verified.**", self.report("--from", "-", saved=verification))
         if shutil.which("sway"):
             rows = self.replay_json(case, "--backend", "all", code=1)["runs"]
             self.assertEqual([r["backend"] for r in rows], ["cage", "weston", "sway"])

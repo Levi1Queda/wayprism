@@ -1,12 +1,34 @@
 ![WayPrism](assets/wayprism.png)
 
-[English](README.md) · **Português** · 0.1.0-beta.5
+[English](README.md) · **Português** · 0.1.0-beta.6
 
 Descubra onde um aplicativo Wayland parou de abrir a primeira janela.
 O WayPrism acompanha as mensagens entre um processo novo e o compositor.
 Funciona com executáveis já compilados, sem instalar Blood ou modificar o app.
 
 **Piloto para Linux · XDG e memória compartilhada (SHM) · Python 3.9+**
+
+## Explore o WayPrism inteiro
+
+- [Doctor e Run](docs/CLI.md) mostram as interfaces disponíveis e os eventos até o primeiro callback.
+- [CI](docs/CI.md) compara Cage, Weston e Sway com perfis temporários e isolamento opcional via Bubblewrap.
+- [Record e Replay](docs/REPLAY.md) gravam e reproduzem o primeiro commit sem precisar do app original no destino.
+- [Fit, Diff e Minimize](docs/LAB.md) calculam o espaço que falta, identificam a primeira diferença e reduzem a falha.
+- [Lab](docs/LAB.md) testa a troca de monitor de 100% para 125% em um Sway privado.
+- [Report](docs/CI.md) transforma os resultados em Markdown para revisão e compartilhamento.
+
+[Baixe a apresentação interativa](https://github.com/Levi1Queda/wayprism/raw/refs/heads/main/WayPrism.html)
+ou abra o arquivo [WayPrism.html](WayPrism.html) do projeto no navegador.
+Explore os dez comandos, filtre 156 execuções gravadas de nove aplicativos
+e abra os casos compatíveis no editor de Replay. Tudo funciona offline.
+
+![O WayPrism compara Cage, Weston e Sway e mostra a troca de escala de 100% para 125%](assets/panorama.png)
+
+Para gerar uma cópia em `WayPrism-local.html`, rode na raiz do projeto.
+
+```sh
+python3 -I tools/panorama.py
+```
 
 ## Primeiro teste
 
@@ -68,7 +90,10 @@ compositores](docs/evidence/replay-qt5ct.md).
 
 ## Compare, reduza e teste a troca de monitor
 
-- [Editor offline](tools/replay.html) — abra no navegador e ajuste a altura.
+- `./wayprism fit tests/fixtures/qt5ct-625.json` calcula quanto falta sem iniciar o Weston.
+  Acrescente `--verify` para comparar as duas resoluções em displays privados.
+- Abra o [editor offline](tools/replay.html) para ajustar largura e altura, ver os
+  eventos e explorar três casos reais ou seu JSON de CI.
 - `./wayprism diff antes.json depois.json` mostra a primeira diferença.
 - `./wayprism minimize caso.json -o minimo.json` testa pedidos de tamanho dispensáveis.
 - `./wayprism lab --sandbox -- ./meu-app` testa a mudança de 100% para 125% no Sway.

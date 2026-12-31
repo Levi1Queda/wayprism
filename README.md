@@ -1,11 +1,33 @@
 ![WayPrism — Find out why a Wayland window failed to open](assets/wayprism.png)
 
-**0.1.0-beta.5** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
+**0.1.0-beta.6** · Linux · Python 3.9+ · [Português](README.pt-BR.md)
 
 WayPrism follows an app's first Wayland window from configuration to the
 first frame callback. Run an existing executable, compare it on Cage, Weston
 and Sway, and get a trace you can read in a terminal or save as JSON.
 No app changes, Blood compiler or Python packages required.
+
+## Explore the full workflow
+
+- [Doctor and Run](docs/en/CLI.md) check display requirements and trace the first frame callback.
+- [CI](docs/en/CI.md) compares Cage, Weston and Sway with fresh profiles and optional Bubblewrap isolation.
+- [Record and Replay](docs/en/REPLAY.md) capture the first commit and reproduce it without the original app.
+- [Fit, Diff and Minimize](docs/en/LAB.md) calculate missing space, locate the first change and reduce a rejection.
+- [Lab](docs/en/LAB.md) checks redraws after moving from 100% to 125% on private Sway outputs.
+- [Report](docs/en/CI.md) turns saved or live results into Markdown.
+
+[Download the interactive guide in Portuguese](https://github.com/Levi1Queda/wayprism/raw/refs/heads/main/WayPrism.html)
+or open [WayPrism.html](WayPrism.html) locally in your browser. Explore all
+ten commands, filter 156 recorded runs across nine apps and open compatible
+captures in the Replay editor. The guide works offline.
+
+![WayPrism compares Cage, Weston and Sway and shows the change from 100% to 125% display scale](assets/panorama.png)
+
+To rebuild the guide as `WayPrism-local.html`, run this from the project root.
+
+```sh
+python3 -I tools/panorama.py
+```
 
 ## A window that missed by one pixel
 
@@ -89,7 +111,10 @@ the first XDG/SHM commit with blank pixels.
 
 ## Investigate a regression
 
-- Use the [offline editor](tools/replay.html) to vary the height of a recorded case.
+- `./wayprism fit tests/fixtures/qt5ct-625.json` calculates the extra space offline.
+  Add `--verify` to replay both sizes on private Weston displays.
+- Try three real cases or your own CI JSON in the [offline editor](tools/replay.html).
+  Adjust both dimensions and inspect the recorded Wayland events.
 - `./wayprism diff before.json after.json` finds the first change.
 - `./wayprism minimize case.json -o reduced.json` removes redundant size requests.
 - `./wayprism lab --sandbox -- ./my-app` tests a 100% to 125% output change in Sway.
